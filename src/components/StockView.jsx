@@ -3,6 +3,7 @@ import { api } from "../services/api";
 import ShareOnWhatsApp from "./ShareOnWhatsApp";
 import ReelMaker, { loadReelJob } from "./ReelMaker";
 import FabricPicker from "./FabricPicker";
+import VitrinoPhotos from "./VitrinoPhotos";
 
 /* ------------------------------
    localStorage helpers
@@ -63,6 +64,15 @@ export default function StockView({ user }) {
   const [stock, setStock] = useState([]);
   const [loading, setLoading] = useState(true);
   const [imageByItem, setImageByItem] = useState({});
+  // photos on the website (vitrino.in): productid → number of photos
+  const [vitrinoCount, setVitrinoCount] = useState({});
+  const [vitrinoDesign, setVitrinoDesign] = useState(null);   // design whose photos are open
+
+  useEffect(() => {
+    api.get("/stock/vitrino-photos")
+      .then(r => setVitrinoCount(r.data?.counts || {}))
+      .catch(() => setVitrinoCount({}));
+  }, []);
 
   const saved = loadSavedFilters();
 
@@ -398,8 +408,10 @@ lastmovementdate: r.LastMovementDate,
     .sort((a, b) => {
       if (!sortBy) return 0;
 
-      const x = a[sortBy];
-      const y = b[sortBy];
+      // Vitrino: number of photos (designs not on the website count as -1)
+      const val = r => (sortBy === "vitrino" ? (vitrinoCount[r.productid] ?? -1) : r[sortBy]);
+      const x = val(a);
+      const y = val(b);
 
       if (typeof x === "number")
         return sortDir === "asc" ? x - y : y - x;
@@ -674,6 +686,9 @@ lastmovementdate: r.LastMovementDate,
       Last Movement{sortArrow("lastmovementdate")}
     </th>
     <th>View Image</th>
+    <th onClick={() => handleSort("vitrino")} title="Photos on vitrino.in">
+      Vitrino{sortArrow("vitrino")}
+    </th>
   </tr>
 </thead>
             <tbody>
@@ -724,11 +739,30 @@ lastmovementdate: r.LastMovementDate,
     <span>Not Image Uploaded</span>
   )}
 </td>
+<td align="center">
+  {vitrinoCount[s.productid] > 0 ? (
+    <button
+      type="button"
+      title="See / download the Vitrino photos"
+      onClick={() => setVitrinoDesign({ productid: s.productid, item: s.item, seriesname: s.seriesname })}
+    >
+      📷 {vitrinoCount[s.productid]}
+    </button>
+  ) : vitrinoCount[s.productid] === 0 ? (
+    <span style={{ color: "#c62828" }} title="On Vitrino, but no photos yet">0</span>
+  ) : (
+    <span style={{ color: "#aaa" }} title="Not on Vitrino">—</span>
+  )}
+</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </>
+      )}
+
+      {vitrinoDesign && (
+        <VitrinoPhotos design={vitrinoDesign} onClose={() => setVitrinoDesign(null)} />
       )}
 
       {showReel && (
