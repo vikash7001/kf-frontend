@@ -9,7 +9,8 @@ import BusyOverlay from "./BusyOverlay";
 // 1. Choose the office (goods come back to the office they were sold from)
 // 2. Scan the old label → design, sizes and customer fill in by themselves.
 //    Lower a size if only part came back.
-// 3. Loose pieces (no label): type the design and pieces.
+// 3. Loose pieces (no label): type the design and qty – sizes auto-fill
+//    like the Sales Voucher (change any size by hand).
 // 4. Save → stock comes back; scanned bundles come back to life with the
 //    SAME label, so they can be scanned and sold again.
 //    Loose pieces come back without a barcode (they show in Create Barcode).
@@ -58,6 +59,9 @@ export default function SalesReturn() {
   const [picked, setPicked] = useState(null);             // product
   const [looseSizes, setLooseSizes] = useState(null);     // null = not online → plain qty
   const [looseQty, setLooseQty] = useState("");
+  const [looseTouched, setLooseTouched] = useState(false);  // a size typed by hand → no more auto-fill
+  const [itemHi, setItemHi] = useState(0);                 // highlighted design in the list
+  const qtyRef = useRef(null);
 
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -196,6 +200,8 @@ export default function SalesReturn() {
     setItemOpen(false);
     setLooseSizes(null);
     setLooseQty("");
+    setLooseTouched(false);
+    setTimeout(() => qtyRef.current?.focus(), 0);
     try {
       const r = await api.get(`/online/status-by-item/${encodeURIComponent(p.item)}`);
       if (r.data?.is_online) {
@@ -205,16 +211,45 @@ export default function SalesReturn() {
     } catch { /* plain pieces */ }
   };
 
+  // same as the Sales Voucher: type the total pieces and they are spread over
+  // the sizes (7 pcs over 5 sizes = 2,2,1,1,1; N/A left out). Change any size
+  // by hand and the total follows the sizes.
+  const spread = (list, total) => {
+    const use = list.filter(s => !/^n\s*\/?\s*a$/i.test(s.size_code));
+    const out = list.map(s => ({ ...s, qty: 0 }));
+    let left = Math.max(0, Math.floor(Number(total) || 0));
+    while (left > 0 && use.length) {
+      for (const u of use) {
+        if (left <= 0) break;
+        out.find(x => x.size_code === u.size_code).qty++;
+        left--;
+      }
+    }
+    return out;
+  };
+  const onLooseQty = v => {
+    setLooseQty(v);
+    if (looseSizes && !looseTouched) setLooseSizes(prev => spread(prev, v));
+  };
+  const onLooseSize = (i, v) => {
+    setLooseTouched(true);
+    setLooseSizes(prev => {
+      const next = prev.map((x, j) => j === i ? { ...x, qty: Math.max(0, Math.floor(Number(v) || 0)) } : x);
+      setLooseQty(String(sum(next) || ""));
+      return next;
+    });
+  };
+
   const addLoose = () => {
     if (!picked) { alert("Choose the design from the list"); return; }
     const sizes = looseSizes ? looseSizes.filter(s => s.qty > 0) : [];
     const qty = looseSizes ? sum(sizes) : Math.floor(Number(looseQty) || 0);
-    if (qty <= 0) { alert(looseSizes ? "Enter the pieces in each size" : "Enter the pieces"); return; }
+    if (qty <= 0) { alert("Enter the pieces"); return; }
     setRows(prev => [...prev, {
       Item: picked.item, SeriesName: picked.seriesname, CategoryName: picked.categoryname,
       Barcodes: [], SizeRows: sizes.map(s => ({ ...s, max: null })), Quantity: qty, loose: true
     }]);
-    setPicked(null); setItem(""); setLooseSizes(null); setLooseQty("");
+    setPicked(null); setItem(""); setLooseSizes(null); setLooseQty(""); setLooseTouched(false);
     setDone(null);
   };
 
@@ -330,40 +365,62 @@ export default function SalesReturn() {
             <input
               value={item}
               placeholder="Design no."
-              onChange={e => { setItem(e.target.value); setPicked(null); setLooseSizes(null); setItemOpen(true); }}
+              onChange={e => { setItem(e.target.value); setPicked(null); setLooseSizes(null); setItemOpen(true); setItemHi(0); }}
               onFocus={() => setItemOpen(true)}
-              onKeyDown={e => { if (e.key === "Enter" && itemMatches[0]) pickItem(itemMatches[0]); }}
+              onKeyDown={e => {
+                if (e.key === "ArrowDown") { e.preventDefault(); setItemHi(h => Math.min(itemMatches.length - 1, h + 1)); }
+                else if (e.key === "ArrowUp") { e.preventDefault(); setItemHi(h => Math.max(0, h - 1)); }
+                else if (e.key === "Enter" && itemMatches[itemHi]) pickItem(itemMatches[itemHi]);
+              }}
               style={{ width: 130, padding: "5px 8px" }}
             />
             {itemOpen && itemMatches.length > 0 && (
               <div style={{ position: "absolute", top: "100%", left: 0, zIndex: 20, width: 300, maxHeight: 260, overflowY: "auto",
                             background: "#fff", border: "1px solid #9bb3e0", borderRadius: 6, boxShadow: "0 4px 14px #0002" }}>
-                {itemMatches.map(p => (
+                {itemMatches.map((p, i) => (
                   <div key={p.productid} onMouseDown={e => { e.preventDefault(); pickItem(p); }}
-                       style={{ padding: "6px 10px", cursor: "pointer", borderBottom: "1px solid #eee" }}>
+                       onMouseEnter={() => setItemHi(i)}
+                       style={{ padding: "6px 10px", cursor: "pointer", borderBottom: "1px solid #eee", background: i === itemHi ? "#eef3ff" : "#fff" }}>
                     <b>{p.item}</b> <span style={{ color: "#555" }}>{p.seriesname} · {p.categoryname}</span>
                   </div>
                 ))}
               </div>
             )}
           </div>
-          {picked && <div style={{ alignSelf: "center", color: "#333" }}>{picked.seriesname} · {picked.categoryname}</div>}
-          {picked && looseSizes && looseSizes.map((s, i) => (
-            <label key={s.size_code} style={{ textAlign: "center" }}>
-              <div style={lbl}>{s.size_code}</div>
-              <input type="number" min="0" value={s.qty || ""} style={{ width: 48 }}
-                     onChange={e => setLooseSizes(prev => prev.map((x, j) => j === i ? { ...x, qty: Math.max(0, Math.floor(Number(e.target.value) || 0)) } : x))} />
-            </label>
-          ))}
-          {picked && !looseSizes && (
+          {picked && (
+            <div style={{ alignSelf: "center", padding: "4px 10px", borderRadius: 12, background: "#e8f0fe", color: "#1a3d8f", fontWeight: 600, whiteSpace: "nowrap" }}>
+              {picked.seriesname || "No series"}
+              <span style={{ fontWeight: 400, color: "#555" }}> · {picked.categoryname}</span>
+              {looseSizes && <span style={{ marginLeft: 6, color: "green", fontWeight: 700 }}>ONLINE</span>}
+            </div>
+          )}
+          {picked && (
             <label>
-              <div style={lbl}>Pieces</div>
-              <input type="number" min="1" value={looseQty} onChange={e => setLooseQty(e.target.value)} style={{ width: 70 }}
+              <div style={lbl}>Qty</div>
+              <input ref={qtyRef} type="number" min="1" value={looseQty} onChange={e => onLooseQty(e.target.value)} style={{ width: 70 }}
                      onKeyDown={e => { if (e.key === "Enter") addLoose(); }} />
             </label>
           )}
           {picked && <button type="button" onClick={addLoose}>+ Add</button>}
         </div>
+        {picked && looseSizes && (
+          <div style={{ marginTop: 10, padding: 10, border: "1px solid #ddd", borderRadius: 6, background: "#fafafa" }}>
+            <b>Size Qty</b>
+            <span style={{ marginLeft: 8, color: "#666", fontSize: 12 }}>
+              {looseTouched ? "(edited by hand)" : "(auto-filled from quantity – change any size if needed)"}
+            </span>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 8 }}>
+              {looseSizes.map((s, i) => (
+                <label key={s.size_code} style={{ textAlign: "center" }}>
+                  <div style={lbl}>{s.size_code}</div>
+                  <input type="number" min="0" value={s.qty || ""} style={{ width: 60 }}
+                         onChange={e => onLooseSize(i, e.target.value)}
+                         onKeyDown={e => { if (e.key === "Enter") addLoose(); }} />
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* lines */}
@@ -386,10 +443,8 @@ export default function SalesReturn() {
                       {r.SizeRows.map(s => (
                         <label key={s.size_code} style={{ textAlign: "center", fontSize: 12 }}>
                           <div>{s.size_code}{s.max != null && <span style={{ color: "#999" }}> /{s.max}</span>}</div>
-                          {r.loose
-                            ? <div style={{ fontSize: 14 }}>{s.qty}</div>
-                            : <input type="number" min="0" max={s.max} value={s.qty}
-                                     onChange={e => setRowSize(ri, s.size_code, e.target.value)} style={{ width: 46 }} />}
+                          <input type="number" min="0" max={s.max ?? undefined} value={s.qty}
+                                 onChange={e => setRowSize(ri, s.size_code, e.target.value)} style={{ width: 46 }} />
                         </label>
                       ))}
                     </span>
