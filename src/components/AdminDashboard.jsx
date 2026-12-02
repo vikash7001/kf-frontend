@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 
 import PurchaseVoucher from './PurchaseVoucher';
 import SalesVoucher from './SalesVoucher';
+import SalesReturn from './SalesReturn';
 import StockView from './StockView';
 import ImageViewer from './ImageViewer';
 import ManageImages from './ManageImages';
@@ -59,6 +60,7 @@ export default function AdminDashboard({ user }) {
     // CORE
     purchase: <PurchaseVoucher user={user} />,
     sales: <SalesVoucher user={user} />,
+    salesReturn: <SalesReturn />,
     stock: <StockView user={user} />,
     transfer: <StockTransfer user={user} />,
     planner: <StockPlanner />,
@@ -110,6 +112,7 @@ export default function AdminDashboard({ user }) {
       items: [
         { key: 'purchase', label: 'Purchase' },
         { key: 'sales', label: 'Sales' },
+        { key: 'salesReturn', label: 'Sales Return' },
         { key: 'stock', label: 'Stock' },
         { key: 'transfer', label: 'Stock Transfer' },
         { key: 'planner', label: 'Stock Planner' },

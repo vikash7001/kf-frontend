@@ -8,9 +8,13 @@ import { api } from "../services/api";
 //   Cumulative   : one line per design – total pieces, times sent,
 //                  first and last date
 // Designs and pieces only (no rates).
+// Goods returned (Sales Return) show as their own red lines in minus;
+// totals are net (sent − returned).
 // ==========================================================
+const billKey = r => (r.ReturnID ? `R${r.ReturnID}` : `S${r.SalesID}`);
 
 const fmtDate = v => {
+  if (!v) return "";
   const d = new Date(v);
   return isNaN(d) ? "" : d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 };
@@ -77,7 +81,9 @@ export default function CustomerReport() {
   }, [rows, designFilter]);
 
   const totals = useMemo(() => ({
-    bills: new Set(shown.map(r => r.SalesID)).size,
+    bills: new Set(shown.filter(r => !r.ReturnID).map(r => r.SalesID)).size,
+    returns: new Set(shown.filter(r => r.ReturnID).map(r => r.ReturnID)).size,
+    returned: -shown.filter(r => r.ReturnID).reduce((a, r) => a + Number(r.Qty || 0), 0),
     pcs: shown.reduce((a, r) => a + Number(r.Qty || 0), 0),
     designs: new Set(shown.map(r => `${r.Item}|${r.Series}`)).size
   }), [shown]);
@@ -87,8 +93,9 @@ export default function CustomerReport() {
     const map = new Map();
     for (const r of shown) {
       const key = `${r.Item}|${r.Series || ""}`;
-      const x = map.get(key) || { Item: r.Item, Series: r.Series, Category: r.Category, qty: 0, bills: new Set(), first: null, last: null };
+      const x = map.get(key) || { Item: r.Item, Series: r.Series, Category: r.Category, qty: 0, returned: 0, bills: new Set(), first: null, last: null };
       x.qty += Number(r.Qty || 0);
+      if (r.ReturnID) { x.returned -= Number(r.Qty || 0); map.set(key, x); continue; }
       x.bills.add(r.SalesID);
       const d = new Date(r.Date);
       if (!x.first || d < x.first) x.first = d;
@@ -189,6 +196,9 @@ export default function CustomerReport() {
             {!loading && (
               <span style={{ color: "#333" }}>
                 <b>{customer.CustomerName}</b>: {totals.bills} bill{totals.bills === 1 ? "" : "s"} · {n(totals.pcs)} pcs · {totals.designs} design{totals.designs === 1 ? "" : "s"}
+                {totals.returns > 0 && (
+                  <span style={{ color: "#c62828" }}> · {n(totals.returned)} pcs returned ({totals.returns} return{totals.returns === 1 ? "" : "s"}) – pcs shown after returns</span>
+                )}
                 {(from || to) && <span style={{ color: "#777" }}> ({from ? fmtDate(from) : "start"} – {to ? fmtDate(to) : "today"})</span>}
               </span>
             )}
@@ -207,11 +217,13 @@ export default function CustomerReport() {
               </thead>
               <tbody>
                 {shown.map((r, i) => {
-                  const newBill = i === 0 || shown[i - 1].SalesID !== r.SalesID;
+                  const newBill = i === 0 || billKey(shown[i - 1]) !== billKey(r);
+                  const ret = !!r.ReturnID;
                   return (
-                    <tr key={`${r.SalesID}-${r.Item}-${r.Series}-${i}`} style={newBill && i > 0 ? { borderTop: "3px solid #9bb3e0" } : null}>
+                    <tr key={`${billKey(r)}-${r.Item}-${r.Series}-${i}`}
+                        style={{ ...(newBill && i > 0 ? { borderTop: "3px solid #9bb3e0" } : null), ...(ret ? { background: "#fdecea", color: "#c62828" } : null) }}>
                       <td style={{ whiteSpace: "nowrap" }}>{newBill ? fmtDate(r.Date) : ""}</td>
-                      <td>{newBill ? (r.VoucherNo || `#${r.SalesID}`) : ""}</td>
+                      <td>{newBill ? (ret ? <b>↩ Return #{r.ReturnID}</b> : (r.VoucherNo || `#${r.SalesID}`)) : ""}</td>
                       <td>{newBill ? r.Location : ""}</td>
                       <td><b>{r.Item}</b></td>
                       <td>{r.Series}</td>
@@ -232,6 +244,7 @@ export default function CustomerReport() {
                   <th style={th} onClick={() => sortBy("series")}>Series{arrow("series")}</th>
                   <th>Category</th>
                   <th style={th} onClick={() => sortBy("qty")}>Total Qty{arrow("qty")}</th>
+                  <th>Returned</th>
                   <th style={th} onClick={() => sortBy("times")}>Times sent{arrow("times")}</th>
                   <th style={th} onClick={() => sortBy("first")}>First sent{arrow("first")}</th>
                   <th style={th} onClick={() => sortBy("last")}>Last sent{arrow("last")}</th>
@@ -244,6 +257,7 @@ export default function CustomerReport() {
                     <td>{x.Series}</td>
                     <td>{x.Category}</td>
                     <td align="right"><b>{n(x.qty)}</b></td>
+                    <td align="right" style={{ color: "#c62828" }}>{x.returned ? `−${n(x.returned)}` : ""}</td>
                     <td align="right">{x.times}</td>
                     <td style={{ whiteSpace: "nowrap" }}>{fmtDate(x.first)}</td>
                     <td style={{ whiteSpace: "nowrap" }}>{fmtDate(x.last)}</td>
