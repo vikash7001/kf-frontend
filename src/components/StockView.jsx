@@ -101,6 +101,7 @@ export default function StockView({ user }) {
   const [showReel, setShowReel] = useState(false);
 
   const [printLoc, setPrintLoc] = useState("Jaipur");     // location for "Print stock"
+  const [printSort, setPrintSort] = useState("series");   // order of the printed list
   const [sortBy, setSortBy] = useState(null);
   const [sortDir, setSortDir] = useState("asc");
 
@@ -363,18 +364,24 @@ export default function StockView({ user }) {
   }
 
   // ---------- PRINT LOCATION-WISE STOCK ----------
-  // Prints what is on screen now (same filters and sort). One office:
+  // Prints what is on screen now (same filters), in the order chosen next
+  // to the button (stock / design / series / category / as on screen). One office:
   // only designs that have stock there. "All offices": a column per office.
   function printStock() {
     const LOCS = { Jaipur: "jaipurqty", Kolkata: "kolkataqty", Ahmedabad: "ahmedabadqty" };
     const all = printLoc === "All";
     const key = LOCS[printLoc];
     let rows = filteredAndSortedStock.filter(r => (all ? r.totalqty !== 0 : r[key] !== 0));
-    if (!sortBy) {
-      rows = [...rows].sort((a, b) =>
-        String(a.seriesname || "").localeCompare(String(b.seriesname || "")) ||
-        String(a.item).localeCompare(String(b.item), undefined, { numeric: true }));
-    }
+    const txt = (a, b) => String(a || "").localeCompare(String(b || ""), undefined, { numeric: true });
+    const byDesign = (a, b) => txt(a.item, b.item);
+    const qtyOf = r => Number(all ? r.totalqty : r[key]) || 0;
+    const ORDER = {
+      stock: (a, b) => qtyOf(b) - qtyOf(a) || byDesign(a, b),
+      item: byDesign,
+      series: (a, b) => txt(a.seriesname, b.seriesname) || byDesign(a, b),
+      category: (a, b) => txt(a.categoryname, b.categoryname) || txt(a.seriesname, b.seriesname) || byDesign(a, b)
+    };
+    if (ORDER[printSort]) rows = [...rows].sort(ORDER[printSort]);
     if (!rows.length) { alert(`No stock${all ? "" : " in " + printLoc} for the designs shown.`); return; }
 
     const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -667,6 +674,13 @@ lastmovementdate: r.LastMovementDate,
                 <option>Kolkata</option>
                 <option>Ahmedabad</option>
                 <option value="All">All offices</option>
+              </select>
+              <select value={printSort} onChange={e => setPrintSort(e.target.value)} title="Order of the printed list">
+                <option value="stock">Sort: Stock (most first)</option>
+                <option value="item">Sort: Design</option>
+                <option value="series">Sort: Series</option>
+                <option value="category">Sort: Category</option>
+                <option value="screen">Sort: As on screen</option>
               </select>
               <button type="button" onClick={printStock} title="Print the stock shown on screen for this office">
                 🖨 Print Stock
