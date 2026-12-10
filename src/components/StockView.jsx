@@ -100,6 +100,7 @@ export default function StockView({ user }) {
   const [showShare, setShowShare] = useState(false);
   const [showReel, setShowReel] = useState(false);
 
+  const [printLoc, setPrintLoc] = useState("Jaipur");     // location for "Print stock"
   const [sortBy, setSortBy] = useState(null);
   const [sortDir, setSortDir] = useState("asc");
 
@@ -361,6 +362,69 @@ export default function StockView({ user }) {
     }
   }
 
+  // ---------- PRINT LOCATION-WISE STOCK ----------
+  // Prints what is on screen now (same filters and sort). One office:
+  // only designs that have stock there. "All offices": a column per office.
+  function printStock() {
+    const LOCS = { Jaipur: "jaipurqty", Kolkata: "kolkataqty", Ahmedabad: "ahmedabadqty" };
+    const all = printLoc === "All";
+    const key = LOCS[printLoc];
+    let rows = filteredAndSortedStock.filter(r => (all ? r.totalqty !== 0 : r[key] !== 0));
+    if (!sortBy) {
+      rows = [...rows].sort((a, b) =>
+        String(a.seriesname || "").localeCompare(String(b.seriesname || "")) ||
+        String(a.item).localeCompare(String(b.item), undefined, { numeric: true }));
+    }
+    if (!rows.length) { alert(`No stock${all ? "" : " in " + printLoc} for the designs shown.`); return; }
+
+    const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    const sum = k => rows.reduce((a, r) => a + Number(r[k] || 0), 0);
+    const filters = [
+      productFilter.length && `Design: ${productFilter.join(", ")}`,
+      seriesFilter.length && `Series: ${seriesFilter.join(", ")}`,
+      categoryFilter.length && `Category: ${categoryFilter.join(", ")}`,
+      fabricFilter.length && `Fabric: ${fabricFilter.join(", ")}`,
+      originFilter.length && `Origin: ${originFilter.join(", ")}`
+    ].filter(Boolean).join(" · ");
+
+    const head = all
+      ? "<th>#</th><th>Design</th><th>Series</th><th>Category</th><th>Fabric</th><th>Jaipur</th><th>Kolkata</th><th>Ahmedabad</th><th>Total</th>"
+      : "<th>#</th><th>Design</th><th>Series</th><th>Category</th><th>Fabric</th><th>Qty</th><th>Checked</th>";
+    const body = rows.map((r, i) => all
+      ? `<tr><td>${i + 1}</td><td><b>${esc(r.item)}</b></td><td>${esc(r.seriesname)}</td><td>${esc(r.categoryname)}</td><td>${esc(r.fabric)}</td>` +
+        `<td class="n">${r.jaipurqty || ""}</td><td class="n">${r.kolkataqty || ""}</td><td class="n">${r.ahmedabadqty || ""}</td><td class="n"><b>${r.totalqty}</b></td></tr>`
+      : `<tr><td>${i + 1}</td><td><b>${esc(r.item)}</b></td><td>${esc(r.seriesname)}</td><td>${esc(r.categoryname)}</td><td>${esc(r.fabric)}</td>` +
+        `<td class="n"><b>${r[key]}</b></td><td></td></tr>`).join("");
+    const foot = all
+      ? `<tr><td colspan="5" class="n"><b>Total</b></td><td class="n"><b>${sum("jaipurqty")}</b></td><td class="n"><b>${sum("kolkataqty")}</b></td><td class="n"><b>${sum("ahmedabadqty")}</b></td><td class="n"><b>${sum("totalqty")}</b></td></tr>`
+      : `<tr><td colspan="5" class="n"><b>Total</b></td><td class="n"><b>${sum(key)}</b></td><td></td></tr>`;
+    const title = `Stock – ${all ? "All offices" : printLoc}`;
+    const when = new Date().toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+    const w = window.open("", "_blank");
+    if (!w) { alert("Please allow pop-ups to print."); return; }
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html><head><title>${esc(title)}</title><style>
+      @page { size: A4; margin: 10mm; }
+      body { font-family: Arial, sans-serif; font-size: 12px; margin: 0; }
+      h2 { margin: 0 0 2px; font-size: 18px; }
+      .sub { color: #444; margin-bottom: 8px; }
+      table { border-collapse: collapse; width: 100%; }
+      th, td { border: 1px solid #999; padding: 3px 6px; }
+      th { background: #eee; text-align: left; }
+      td.n, th.n { text-align: right; }
+      thead { display: table-header-group; }
+      tr { page-break-inside: avoid; }
+      tfoot td { background: #f5f5f5; }
+    </style></head><body>
+      <h2>Karni Fashions – ${esc(title)}</h2>
+      <div class="sub">${esc(when)} · ${rows.length} designs · ${all ? sum("totalqty") : sum(key)} pcs${filters ? " · " + esc(filters) : ""}</div>
+      <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table>
+      <script>window.onload = () => setTimeout(() => { window.focus(); window.print(); }, 200);</script>
+    </body></html>`);
+    w.document.close();
+  }
+
   async function loadStock() {
     try {
       setLoading(true);
@@ -596,6 +660,18 @@ lastmovementdate: r.LastMovementDate,
                 </button>
               </>
             )}
+
+            <span style={{ display: "inline-flex", gap: 4, alignItems: "center", border: "1px solid #9bb3e0", borderRadius: 4, padding: "2px 6px", background: "#f3f6fb" }}>
+              <select value={printLoc} onChange={e => setPrintLoc(e.target.value)} title="Which office to print">
+                <option>Jaipur</option>
+                <option>Kolkata</option>
+                <option>Ahmedabad</option>
+                <option value="All">All offices</option>
+              </select>
+              <button type="button" onClick={printStock} title="Print the stock shown on screen for this office">
+                🖨 Print Stock
+              </button>
+            </span>
 
             <button type="button" onClick={resetAll}>
               Reset
