@@ -12,6 +12,7 @@ import StockTransfer from './StockTransfer';
 import ViewIncoming from './ViewIncoming';
 import ViewSales from './ViewSales';
 import CustomerReport from './CustomerReport';
+import OwnerReport from './OwnerReport';
 import ViewTransfers from './ViewTransfers';
 import RateList from './RateList';
 
@@ -37,6 +38,9 @@ import BarcodeLookup from './BarcodeLookup';
 export default function AdminDashboard({ user }) {
 
   const [screen, setScreen] = useState('dashboard');
+
+  // owner-only screens (the server checks too)
+  const isOwner = String(user?.UserName || user?.username || '').trim().toLowerCase() === 'vikash';
 
   // Collapsible sections
   const [openSections, setOpenSections] = useState({
@@ -91,6 +95,7 @@ export default function AdminDashboard({ user }) {
     viewIncoming: <ViewIncoming />,
     viewSales: <ViewSales />,
     customerReport: <CustomerReport />,
+    ...(isOwner ? { ownerReport: <OwnerReport /> } : {}),
     viewTransfers: <ViewTransfers />,
     itemDetails: (
       <ItemDetails
@@ -159,6 +164,7 @@ export default function AdminDashboard({ user }) {
         { key: 'viewIncoming', label: 'View Purchase' },
         { key: 'viewSales', label: 'View Sales' },
         { key: 'customerReport', label: 'Customer' },
+        ...(isOwner ? [{ key: 'ownerReport', label: 'Category × Month' }] : []),
         { key: 'viewTransfers', label: 'Stock Transfers' },
         { key: 'itemDetails', label: 'Item Details' },
       ]
