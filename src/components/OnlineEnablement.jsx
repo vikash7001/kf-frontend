@@ -57,6 +57,63 @@ const [showSearch, setShowSearch] =
   useState(false);
 const [highlightedIndex, setHighlightedIndex] =
   useState(-1);
+
+  // offices changed on screen – only these are saved (others keep the
+  // stock that sales / purchases / transfers have moved since)
+  const [dirtyLocs, setDirtyLocs] = useState([]);
+  const markDirty = loc => setDirtyLocs(prev => (prev.includes(loc) ? prev : [...prev, loc]));
+
+  // stock per office from barcoded bundles + loose pieces
+  const [suggestion, setSuggestion] = useState(null);
+  const [fillNote, setFillNote] = useState("");
+
+  // fill size quantities from stock: barcoded bundles give exact sizes,
+  // loose pieces are spread over the enabled sizes (change if needed)
+  const fillFromStock = (sugg, baseSizes, auto = false) => {
+    if (!sugg) return;
+    const sizes = [...baseSizes];
+    sugg.forEach(o => Object.keys(o.sizes || {}).forEach(sz => { if (!sizes.includes(sz)) sizes.push(sz); }));
+    const order = sz => { const i = ALL_SIZES.indexOf(sz); return i < 0 ? 99 : i; };
+    sizes.sort((a, b) => order(a) - order(b));
+    const spreadOver = sizes.filter(sz => !/^N\s*\/?\s*A$/i.test(sz));
+
+    const qty = {};
+    const locs = [];
+    const notes = [];
+    sugg.forEach(o => {
+      if (o.total <= 0) return;
+      const m = {};
+      Object.entries(o.sizes || {}).forEach(([sz, q]) => { m[sz] = (m[sz] || 0) + q; });
+      let left = Math.min(o.loose, o.total);
+      let unplaced = 0;
+      if (left > 0 && spreadOver.length) {
+        while (left > 0) {
+          for (const sz of spreadOver) {
+            if (left <= 0) break;
+            m[sz] = (m[sz] || 0) + 1;
+            left--;
+          }
+        }
+      } else unplaced = left;
+      qty[o.locationname] = m;
+      locs.push(o.locationname);
+      notes.push(
+        `${o.locationname}: ${o.total} pcs` +
+        (o.barcoded ? ` (${o.barcoded} from barcode labels` + (o.loose ? `, ${o.loose} loose spread over sizes)` : ")") : o.loose ? " (no barcodes – spread over sizes)" : "") +
+        (unplaced ? ` – ${unplaced} pcs need sizes: tick the sizes first` : "")
+      );
+    });
+
+    setEnabledSizes(sizes);
+    setSizeQty(qty);
+    setEnabledLocations(locs);
+    setDirtyLocs(LOCATIONS.map(l => l.locationname));   // every office is rewritten from this fill
+    setFillNote(
+      locs.length
+        ? `${auto ? "Filled from stock automatically" : "Filled from stock"} – check the sizes and press Save.\n${notes.join("\n")}`
+        : "No stock in any office for this design."
+    );
+  };
   // ------------------------------------------------
   // LOAD PRODUCTS
   // ------------------------------------------------
@@ -105,6 +162,10 @@ const [highlightedIndex, setHighlightedIndex] =
       setSelected(p);
 
       setOnlineEnabled(p.is_online);
+
+      setDirtyLocs([]);
+      setFillNote("");
+      setSuggestion(null);
 
       // --------------------------------------------
       // LOAD ALLOCATIONS
@@ -190,6 +251,17 @@ const stock =
           Number(stock.ahmedabadqty || 0)
       });
 
+      // sizes from stock (barcoded bundles + loose pieces)
+      try {
+        const sg = (await api.get(`/online/size-suggest/${p.productid}`)).data || [];
+        setSuggestion(sg);
+        // a design not online yet, with nothing saved: fill every office
+        // that has stock, so no office is left out
+        if (!p.is_online && allocRows.length === 0) {
+          fillFromStock(sg, sizes, true);
+        }
+      } catch { /* the button stays available */ }
+
     } catch (e) {
 
       console.error(e);
@@ -218,6 +290,8 @@ const stock =
 
   const toggleLocation = (loc) => {
 
+    markDirty(loc);
+
     setEnabledLocations(prev =>
       prev.includes(loc)
         ? prev.filter(x => x !== loc)
@@ -234,6 +308,8 @@ const stock =
     size,
     value
   ) => {
+
+    markDirty(location);
 
     setSizeQty(prev => ({
       ...prev,
@@ -275,6 +351,11 @@ const filteredProducts =
       const locationname =
         loc.locationname;
 
+      // offices not changed on screen are not sent (they keep their stock)
+      if (!dirtyLocs.includes(locationname)) {
+        return;
+      }
+
       if (
         !enabledLocations.includes(
           locationname
@@ -285,6 +366,15 @@ const filteredProducts =
 
       const sizes =
         sizeQty[locationname] || {};
+
+      // all sizes together may not be more than the office has
+      const officeTotal = Object.entries(sizes)
+        .filter(([size]) => enabledSizes.includes(size))
+        .reduce((a, [, q]) => a + Number(q || 0), 0);
+      if (officeTotal > Number(availableStock[locationname] || 0)) {
+        alert(`${locationname}: sizes add up to ${officeTotal} pcs, but the office has only ${availableStock[locationname] || 0}`);
+        throw new Error("Allocation exceeds stock");
+      }
 
       Object.entries(sizes)
         .forEach(([size, qty]) => {
@@ -347,11 +437,20 @@ try {
 
       enabledSizes,
 
-      allocations
+      allocations,
+
+      // only the offices changed on screen are replaced
+      locations: LOCATIONS
+        .filter(l => dirtyLocs.includes(l.locationname))
+        .map(l => l.locationid)
     }
   );
 
   alert("Saved");
+
+  // show what is saved now, and mark the design online in the list
+  setProducts(prev => prev.map(x => (x.productid === selected.productid ? { ...x, is_online: onlineEnabled } : x)));
+  selectProduct({ ...selected, is_online: onlineEnabled });
 searchRef.current?.focus();
 searchRef.current?.select();
 }
@@ -589,6 +688,27 @@ finally {
           {/* -------------------------------- */}
           {/* SIZES */}
           {/* -------------------------------- */}
+
+          <div style={{ marginTop: 14, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              disabled={!suggestion}
+              onClick={() => fillFromStock(suggestion, enabledSizes)}
+              title="Tick every office that has stock and fill sizes from barcoded bundles (loose pieces are spread over the sizes)"
+            >
+              📦 Fill sizes from stock (all offices)
+            </button>
+            {dirtyLocs.length > 0 && (
+              <span style={{ color: "#a15c00", fontSize: 13 }}>
+                Will save: {dirtyLocs.join(", ")} – other offices are not touched
+              </span>
+            )}
+          </div>
+          {fillNote && (
+            <div style={{ marginTop: 8, padding: 8, background: "#fff8e1", border: "1px solid #f0d58a", borderRadius: 6, whiteSpace: "pre-line", fontSize: 13 }}>
+              {fillNote}
+            </div>
+          )}
 
           <h4 style={{ marginTop: 20 }}>
             Enabled Sizes
