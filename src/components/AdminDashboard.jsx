@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 
 
+import Dashboard from './Dashboard';
 import PurchaseVoucher from './PurchaseVoucher';
 import SalesVoucher from './SalesVoucher';
 import SalesReturn from './SalesReturn';
@@ -35,7 +36,7 @@ import BarcodeLookup from './BarcodeLookup';
 
 export default function AdminDashboard({ user }) {
 
-  const [screen, setScreen] = useState('purchase');
+  const [screen, setScreen] = useState('dashboard');
 
   // Collapsible sections
   const [openSections, setOpenSections] = useState({
@@ -58,6 +59,7 @@ export default function AdminDashboard({ user }) {
   const screens = {
 
     // CORE
+    dashboard: <Dashboard user={user} onOpen={setScreen} />,
     purchase: <PurchaseVoucher user={user} />,
     sales: <SalesVoucher user={user} />,
     salesReturn: <SalesReturn />,
@@ -110,6 +112,7 @@ export default function AdminDashboard({ user }) {
     {
       title: "CORE",
       items: [
+        { key: 'dashboard', label: 'Dashboard' },
         { key: 'purchase', label: 'Purchase' },
         { key: 'sales', label: 'Sales' },
         { key: 'salesReturn', label: 'Sales Return' },
