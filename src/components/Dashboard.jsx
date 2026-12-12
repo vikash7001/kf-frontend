@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { api } from "../services/api";
+import ShareOnWhatsApp from "./ShareOnWhatsApp";
 
 // ==========================================================
 // HOME DASHBOARD
 //  • Festival calendar: this month + next month, with how the same
 //    selling time (45 days before) went last year – top categories
 //    and customers, and who has not ordered yet this season
+//  • Customers due: bought in the coming 45 days last year, nothing
+//    bought in the last 45 days
 //  • Latest sales (5 at a time, "Show more")
 //  • Things to fix: no fabric / no photo / not on Vitrino
 //  • Designs in stock by category and office
-//  • Newest designs
+//  • Newest designs (8 at a time, "Show more"; tick photos → Send on WhatsApp)
 // No sales totals – only pieces, designs and customers.
 // ==========================================================
 
@@ -64,6 +67,12 @@ export default function Dashboard({ user, onOpen }) {
   const [openFest, setOpenFest] = useState(0);
   const [attention, setAttention] = useState(null);   // { kind, title, rows }
   const [editFest, setEditFest] = useState(false);
+  const [latest, setLatest] = useState([]);
+  const [latestMore, setLatestMore] = useState(false);
+  const [latestBusy, setLatestBusy] = useState(false);
+  const [picking, setPicking] = useState(false);      // "Send on WhatsApp" tick mode
+  const [picked, setPicked] = useState([]);           // productids ticked
+  const [share, setShare] = useState(false);
   const isAdmin = String(user?.Role || "").toUpperCase() === "ADMIN";
 
   const pickOffice = v => { setLoc(v); try { localStorage.setItem(LS_OFFICE, v); } catch { /* ignore */ } };
@@ -92,11 +101,29 @@ export default function Dashboard({ user, onOpen }) {
     setFest(null);
     loadSales(0);
     loadFestivals();
+    setPicking(false);
+    setPicked([]);
     api.get("/dashboard/overview", params())
-      .then(r => { if (!stale) setOverview(r.data); })
+      .then(r => {
+        if (stale) return;
+        setOverview(r.data);
+        setLatest(r.data.latest || []);
+        setLatestMore(!!r.data.latestMore);
+      })
       .catch(() => { if (!stale) setOverview({ error: true }); });
     return () => { stale = true; };
   }, [params, loadSales, loadFestivals]);
+
+  const moreLatest = async () => {
+    setLatestBusy(true);
+    try {
+      const r = await api.get("/dashboard/latest", params({ offset: latest.length, limit: 8 }));
+      setLatest(prev => [...prev, ...(r.data.rows || [])]);
+      setLatestMore(!!r.data.more);
+    } catch { /* keep what is shown */ }
+    finally { setLatestBusy(false); }
+  };
+  const togglePick = id => setPicked(p => (p.includes(id) ? p.filter(x => x !== id) : [...p, id]));
 
   const openAttention = async (kind, title) => {
     setAttention({ kind, title, rows: null });
@@ -149,6 +176,8 @@ export default function Dashboard({ user, onOpen }) {
           ))}
         </div>
       </Card>
+
+      <DueCustomers params={params} />
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16, marginBottom: 16 }}>
         {/* latest sales */}
@@ -222,11 +251,42 @@ export default function Dashboard({ user, onOpen }) {
         </Card>
 
         {/* newest designs */}
-        <Card icon="✨" title="Newest designs" right={<span style={{ color: C.soft, fontSize: 12 }}>first purchase{loc ? ` at ${loc}` : ""}</span>}>
+        <Card icon="✨" title="Newest designs"
+          right={!picking ? (
+            <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span style={{ color: C.soft, fontSize: 12 }}>first purchase{loc ? ` at ${loc}` : ""}</span>
+              {latest.some(d => d.imageurl) && (
+                <button type="button" onClick={() => { setPicking(true); setPicked([]); }} style={{ ...btnLight, background: "#25a244", color: "#fff", borderColor: "#1e8a39" }}>
+                  Send on WhatsApp
+                </button>
+              )}
+            </span>
+          ) : (
+            <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span style={{ color: C.soft, fontSize: 12 }}>tick the photos to send</span>
+              <button type="button" onClick={() => setPicked(latest.filter(d => d.imageurl).map(d => d.productid))} style={btnLight}>All</button>
+              <button type="button" disabled={!picked.length} onClick={() => setShare(true)}
+                style={{ ...btnLight, background: picked.length ? "#25a244" : "#ccc", color: "#fff", borderColor: picked.length ? "#1e8a39" : "#ccc" }}>
+                Send ({picked.length})
+              </button>
+              <button type="button" onClick={() => { setPicking(false); setPicked([]); }} style={{ ...btnLight, color: C.soft }}>Cancel</button>
+            </span>
+          )}>
           {!overview ? <div style={{ color: C.soft }}>Loading…</div> : (
+            <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))", gap: 10 }}>
-              {(overview.latest || []).map(d => (
-                <div key={d.productid} style={{ border: `1px solid ${C.line}`, borderRadius: 10, overflow: "hidden", background: "#fff" }}>
+              {latest.map(d => {
+                const can = picking && !!d.imageurl;
+                const on = picked.includes(d.productid);
+                return (
+                <div key={d.productid} onClick={can ? () => togglePick(d.productid) : undefined}
+                     style={{ border: `${on ? 3 : 1}px solid ${on ? "#25a244" : C.line}`, borderRadius: 10, overflow: "hidden", background: "#fff",
+                              cursor: can ? "pointer" : "default", opacity: picking && !d.imageurl ? 0.45 : 1, position: "relative" }}>
+                  {picking && (
+                    <input type="checkbox" checked={on} disabled={!d.imageurl} readOnly
+                           title={d.imageurl ? "Send this photo" : "No photo"}
+                           style={{ position: "absolute", top: 6, left: 6, zIndex: 2, width: 18, height: 18, accentColor: "#25a244" }} />
+                  )}
                   <div style={{ width: "100%", aspectRatio: "3 / 4", background: "#f1f3f8", display: "flex", alignItems: "center", justifyContent: "center", color: "#aab", fontSize: 12, position: "relative" }}>
                     no photo
                     {d.imageurl && (
@@ -241,15 +301,109 @@ export default function Dashboard({ user, onOpen }) {
                     {!d.fabric && <div style={{ fontSize: 11, color: C.orange, fontWeight: 700 }}>fabric missing</div>}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
+            {latestMore && (
+              <button type="button" disabled={latestBusy} onClick={moreLatest} style={{ ...btnLight, marginTop: 10, width: "100%" }}>
+                {latestBusy ? "Loading…" : "Show 8 more"}
+              </button>
+            )}
+            </>
           )}
         </Card>
       </div>
 
       {attention && <AttentionList data={attention} onClose={() => setAttention(null)} />}
+      {share && (
+        <ShareOnWhatsApp
+          designs={latest.filter(d => picked.includes(d.productid)).map(d => ({ productid: d.productid, item: d.item, imageURL: d.imageurl }))}
+          onClose={() => { setShare(false); setPicking(false); setPicked([]); }}
+        />
+      )}
       {editFest && <FestivalEditor onClose={() => { setEditFest(false); loadFestivals(); }} />}
     </div>
+  );
+}
+
+// ---------------- customers due to buy ----------------
+function DueCustomers({ params }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [onlyDue, setOnlyDue] = useState(true);
+  const [shown, setShown] = useState(10);
+
+  useEffect(() => {
+    let stale = false;
+    setData(null); setErr(""); setShown(10);
+    api.get("/dashboard/due-customers", params())
+      .then(r => { if (!stale) setData(r.data); })
+      .catch(e => { if (!stale) setErr(e?.response?.data?.error || "Could not load"); });
+    return () => { stale = true; };
+  }, [params]);
+
+  const rows = (data?.rows || []).filter(r => !onlyDue || r.due);
+  const dueCount = (data?.rows || []).filter(r => r.due).length;
+  const when = d => (d < 0 ? `${-d} days ago` : d === 0 ? "today" : `in ${d} days`);
+
+  return (
+    <Card icon="📞" title="Customers due to buy"
+      right={data && (
+        <span style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 12, color: C.soft }}>
+          <span>bought {fmtDate(data.from)} – {fmtDate(data.to, { day: "2-digit", month: "short", year: "numeric" })} last year</span>
+          <label style={{ display: "flex", gap: 4, alignItems: "center", cursor: "pointer" }}>
+            <input type="checkbox" checked={onlyDue} onChange={e => { setOnlyDue(e.target.checked); setShown(10); }} />
+            only not bought in last {data.days} days
+          </label>
+        </span>
+      )}
+      style={{ marginBottom: 16 }}>
+      {err && <div style={{ color: C.red, fontWeight: 600 }}>⚠ {err}</div>}
+      {!data && !err && <div style={{ color: C.soft }}>Loading…</div>}
+      {data && (
+        <div style={{ fontSize: 13, color: C.soft, marginBottom: 10 }}>
+          <b style={{ color: C.red }}>{dueCount}</b> of {data.rows.length} customers who bought in these 45 days last year have not bought in the last {data.days} days.
+        </div>
+      )}
+      {data && rows.length === 0 && <div style={{ color: C.green, fontWeight: 700 }}>✓ Nobody due right now</div>}
+      {rows.length > 0 && (
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+          <thead>
+            <tr style={{ color: C.soft, fontSize: 11, textAlign: "left" }}>
+              <th style={{ padding: "2px 6px" }}>Customer</th>
+              <th style={{ padding: "2px 6px" }}>Last year bought</th>
+              <th style={{ padding: "2px 6px", textAlign: "right" }}>Pcs</th>
+              <th style={{ padding: "2px 6px" }}>Categories</th>
+              <th style={{ padding: "2px 6px" }}>Last order</th>
+              <th style={{ padding: "2px 6px" }}></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.slice(0, shown).map(r => (
+              <tr key={`${r.customerid}-${r.customer}`} style={{ borderTop: `1px solid ${C.line}` }}>
+                <td style={{ padding: 6, fontWeight: 700 }}>{r.customer}</td>
+                <td style={{ padding: 6 }}>
+                  {fmtDate(r.lyFirst, { day: "2-digit", month: "short", year: "numeric" })}
+                  <span style={{ color: r.inDays <= 7 ? C.orange : C.soft, fontSize: 12 }}> · due {when(r.inDays)}</span>
+                  {r.lyBills > 1 && <span style={{ color: C.soft, fontSize: 12 }}> · {r.lyBills} bills</span>}
+                </td>
+                <td style={{ padding: 6, textAlign: "right" }}>{n(r.lyPcs)}</td>
+                <td style={{ padding: 6, color: C.soft }}>{(r.lyCategories || []).join(", ")}</td>
+                <td style={{ padding: 6 }}>{r.lastDate ? fmtDate(r.lastDate, { day: "2-digit", month: "short", year: "numeric" }) : <span style={{ color: C.soft }}>–</span>}</td>
+                <td style={{ padding: 6, textAlign: "right" }}>
+                  {r.due ? <Pill bg={C.redSoft} fg={C.red}>not yet ☎</Pill> : <Pill bg={C.greenSoft} fg={C.green}>{n(r.recentPcs)} pcs ✓</Pill>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {rows.length > shown && (
+        <button type="button" onClick={() => setShown(shown + 10)} style={{ ...btnLight, marginTop: 8, width: "100%" }}>
+          Show more ({rows.length - shown} more customers)
+        </button>
+      )}
+    </Card>
   );
 }
 
@@ -272,6 +426,7 @@ function Festival({ f, open, onToggle }) {
   const days = f.daysLeft;
   const when = days === 0 ? "Today" : days === 1 ? "Tomorrow" : `in ${days} days`;
   const notYet = ly ? ly.customers.filter(c => !c.nowPcs) : [];
+  const [shown, setShown] = useState(10);   // customers listed
   return (
     <div style={{ border: `1px solid ${f.selling ? "#b9cbff" : C.line}`, borderRadius: 12, background: f.selling ? "#f7f9ff" : "#fff" }}>
       <div onClick={onToggle} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 12px", cursor: "pointer", flexWrap: "wrap" }}>
@@ -338,7 +493,7 @@ function Festival({ f, open, onToggle }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {ly.customers.map(c => (
+                      {ly.customers.slice(0, shown).map(c => (
                         <tr key={`${c.customerid}-${c.customer}`} style={{ borderTop: `1px solid ${C.line}`, textAlign: "right" }}>
                           <td style={{ textAlign: "left", padding: "4px", fontWeight: 600 }}>{c.customer}</td>
                           <td style={{ padding: 4 }}>{n(c.pcs)}</td>
@@ -351,6 +506,16 @@ function Festival({ f, open, onToggle }) {
                       ))}
                     </tbody>
                   </table>
+                  {ly.customers.length > shown && (
+                    <button type="button" onClick={() => setShown(shown + 10)} style={{ ...btnLight, marginTop: 8, width: "100%" }}>
+                      Show more ({ly.customers.length - shown} more customers)
+                    </button>
+                  )}
+                  {shown > 10 && ly.customers.length <= shown && (
+                    <button type="button" onClick={() => setShown(10)} style={{ ...btnLight, marginTop: 8, width: "100%", color: C.soft }}>
+                      Show less
+                    </button>
+                  )}
                 </div>
               </div>
             </>
