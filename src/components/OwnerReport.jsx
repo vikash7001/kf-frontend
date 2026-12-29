@@ -56,17 +56,30 @@ export default function OwnerReport({ by = "category" }) {
     if (!data) return null;
     const cats = new Map();
     const monthTot = {};
+    const monthIn = {};
+    const get = k => {
+      if (!cats.has(k)) cats.set(k, { category: k, total: 0, inTotal: 0, stock: 0, byMonth: {}, inMonth: {} });
+      return cats.get(k);
+    };
     for (const r of data.rows) {
-      const c = cats.get(r.category) || { category: r.category, total: 0, byMonth: {} };
+      const c = get(r.category);
       c.byMonth[r.month] = r.pcs;
       c.total += r.pcs;
-      cats.set(r.category, c);
       monthTot[r.month] = (monthTot[r.month] || 0) + r.pcs;
     }
-    const list = [...cats.values()].sort((a, b) => b.total - a.total);
+    for (const r of data.incoming || []) {
+      const c = get(r.category);
+      c.inMonth[r.month] = (c.inMonth[r.month] || 0) + r.pcs;
+      c.inTotal += r.pcs;
+      monthIn[r.month] = (monthIn[r.month] || 0) + r.pcs;
+    }
+    for (const r of data.stock || []) get(r.category).stock = r.pcs;
+    const list = [...cats.values()].sort((a, b) => b.total - a.total || b.inTotal - a.inTotal || b.stock - a.stock);
     const grand = list.reduce((a, c) => a + c.total, 0);
+    const inGrand = list.reduce((a, c) => a + c.inTotal, 0);
+    const stockGrand = list.reduce((a, c) => a + c.stock, 0);
     const max = Math.max(1, ...data.rows.map(r => r.pcs));
-    return { list, monthTot, grand, max };
+    return { list, monthTot, monthIn, grand, inGrand, stockGrand, max };
   }, [data]);
 
   const expand = useCallback(async sel => {
@@ -92,11 +105,11 @@ export default function OwnerReport({ by = "category" }) {
   const panel = (
     <CustomerPanel allLabel={isSeries ? "All series" : "All categories"} sel={open} custs={custs} shown={shown} onMore={() => setShown(shown + 15)} onClose={() => setOpen(null)} />
   );
-  const cols = (data?.months.length || 0) + 2;
+  const cols = (data?.months.length || 0) + 4;
 
   return (
     <div style={{ padding: 16 }}>
-      <h3 style={{ marginTop: 0 }}>{isSeries ? "Series × Month" : "Category × Month"} (pieces sold)</h3>
+      <h3 style={{ marginTop: 0 }}>{isSeries ? "Series × Month" : "Category × Month"} · sold, purchased &amp; stock</h3>
 
       <div style={{ display: "flex", gap: 14, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
         <label>
@@ -119,12 +132,12 @@ export default function OwnerReport({ by = "category" }) {
           <button type="button" onClick={() => { const y = new Date().getFullYear(); setFrom(`${y}-01`); setTo(`${y}-12`); }}>This year</button>
           <button type="button" onClick={() => { const y = new Date().getFullYear() - 1; setFrom(`${y}-01`); setTo(`${y}-12`); }}>Last year</button>
         </span>
-        <span style={{ color: "#777", fontSize: 12 }}>Pieces after returns · click any number, {word} or month to see customers</span>
+        <span style={{ color: "#777", fontSize: 12 }}>Big number = sold (after returns) · <span style={{ color: IN_CLR }}>+N = purchased</span> · click any number, {word} or month to see customers</span>
       </div>
 
       {err && <div style={{ color: "#c62828", fontWeight: 600 }}>⚠ {err}</div>}
       {!data && !err && <div>Loading…</div>}
-      {data && table && table.list.length === 0 && <div style={{ color: "#777" }}>No sales in these months.</div>}
+      {data && table && table.list.length === 0 && <div style={{ color: "#777" }}>No sales or purchases in these months.</div>}
 
       {data && table && table.list.length > 0 && (
         <div style={{ overflowX: "auto" }}>
@@ -140,7 +153,9 @@ export default function OwnerReport({ by = "category" }) {
                     </button>
                   </th>
                 ))}
-                <th style={th}>Total</th>
+                <th style={th}>Sold</th>
+                <th style={{ ...th, color: IN_CLR }}>Purchased</th>
+                <th style={{ ...th, background: "#eef7ee" }}>Stock now{loc ? ` (${loc})` : ""}</th>
               </tr>
             </thead>
             <tbody>
@@ -158,6 +173,7 @@ export default function OwnerReport({ by = "category" }) {
                     </td>
                     {data.months.map(m => {
                       const v = c.byMonth[m] || 0;
+                      const inc = c.inMonth[m] || 0;
                       const active = open?.key === `${c.category}|${m}`;
                       return (
                         <td key={m} style={{ ...td, padding: 0, background: active ? "#ffe9b3" : heat(v) }}>
@@ -167,10 +183,13 @@ export default function OwnerReport({ by = "category" }) {
                               {n(v)}
                             </button>
                           ) : <div style={{ ...cellBtn, color: "#bbb", cursor: "default" }}>–</div>}
+                          {inc ? <div style={inStyle} title="Pieces purchased this month">+{n(inc)}</div> : null}
                         </td>
                       );
                     })}
                     <td style={{ ...td, textAlign: "right", fontWeight: 800 }}>{n(c.total)}</td>
+                    <td style={{ ...td, textAlign: "right", fontWeight: 700, color: IN_CLR }}>{c.inTotal ? n(c.inTotal) : "–"}</td>
+                    <td style={{ ...td, textAlign: "right", fontWeight: 800, background: "#f4fbf4" }}>{c.stock ? n(c.stock) : "–"}</td>
                   </tr>
                   {open?.category === c.category && (
                     <tr><td colSpan={cols} style={{ padding: 0 }}>{panel}</td></tr>
@@ -180,9 +199,14 @@ export default function OwnerReport({ by = "category" }) {
               <tr style={{ borderTop: "2px solid #9bb3e0", background: "#f8faff" }}>
                 <td style={{ ...td, fontWeight: 800 }}>Total</td>
                 {data.months.map(m => (
-                  <td key={m} style={{ ...td, textAlign: "right", fontWeight: 700 }}>{table.monthTot[m] ? n(table.monthTot[m]) : "–"}</td>
+                  <td key={m} style={{ ...td, textAlign: "right", fontWeight: 700 }}>
+                    {table.monthTot[m] ? n(table.monthTot[m]) : "–"}
+                    {table.monthIn[m] ? <div style={{ ...inStyle, padding: 0 }}>+{n(table.monthIn[m])}</div> : null}
+                  </td>
                 ))}
                 <td style={{ ...td, textAlign: "right", fontWeight: 800 }}>{n(table.grand)}</td>
+                <td style={{ ...td, textAlign: "right", fontWeight: 800, color: IN_CLR }}>{n(table.inGrand)}</td>
+                <td style={{ ...td, textAlign: "right", fontWeight: 800, background: "#eef7ee" }}>{n(table.stockGrand)}</td>
               </tr>
             </tbody>
           </table>
@@ -194,6 +218,8 @@ export default function OwnerReport({ by = "category" }) {
 
 const th = { padding: "6px 8px", textAlign: "center", whiteSpace: "nowrap", borderBottom: "1px solid #d6deeb" };
 const td = { padding: "6px 8px", whiteSpace: "nowrap" };
+const IN_CLR = "#2e7d32";
+const inStyle = { fontSize: 11, color: IN_CLR, textAlign: "right", padding: "0 8px 4px", fontWeight: 600 };
 
 function CustomerPanel({ allLabel, sel, custs, shown, onMore, onClose }) {
   if (!sel) return null;
