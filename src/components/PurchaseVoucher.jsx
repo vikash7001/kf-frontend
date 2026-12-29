@@ -5,7 +5,9 @@ import BusyOverlay from "./BusyOverlay";
 
 const LOCATIONS = ["Jaipur", "Kolkata", "Ahmedabad"];
 
-export default function PurchaseVoucher({ initialBarcodePurchaseId = null, initialBarcodeLocation = null }) {
+// editIncomingId: open a saved purchase for editing (from View Purchase); onDone(saved) goes back
+export default function PurchaseVoucher({ initialBarcodePurchaseId = null, initialBarcodeLocation = null, editIncomingId = null, onDone = null }) {
+  const editing = !!editIncomingId;
 
   const user = JSON.parse(localStorage.getItem("kf_user"));
 
@@ -84,6 +86,29 @@ const [sizesTouched, setSizesTouched] = useState(false);
   };
   const [loading, setLoading] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+
+  // ---------------- EDITING A SAVED PURCHASE ----------------
+  const [editLoaded, setEditLoaded] = useState(!editing);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
+  useEffect(() => {
+    if (!editIncomingId) return;
+    let stale = false;
+    api.get(`/incoming/${editIncomingId}/edit`)
+      .then(r => {
+        if (stale) return;
+        setLocation(r.data.header?.Location || LOCATIONS[0]);
+        setRows(r.data.rows || []);
+        setEditLoaded(true);
+      })
+      .catch(e => {
+        if (stale) return;
+        alert(e?.response?.data?.error || "Could not open this purchase");
+        onDoneRef.current && onDoneRef.current(false);
+      });
+    return () => { stale = true; };
+  }, [editIncomingId]);
 
   const itemRef = useRef(null);
   const itemInputRef = useRef(null);
@@ -380,6 +405,15 @@ const totalQty = rows.reduce(
       setShowConfirm(false);
       setLoading(true);
 
+      if (editing) {
+        const res = await api.put(`/incoming/${editIncomingId}`, payload);
+        if (res.data?.success) {
+          alert(`Purchase #${editIncomingId} updated.\nIf you added pieces that need labels, make them in Create Barcode.`);
+          onDone && onDone(true);
+        }
+        return;
+      }
+
       const res = await postIncoming(payload);
       if (res.data?.success) {
         const newIncomingId = res.data.incomingId;
@@ -396,8 +430,10 @@ const totalQty = rows.reduce(
       }
     } catch (err) {
       alert(
+        (editing ? "Edit not saved: " : "") + (
+        err?.response?.data?.error ||
         err?.response?.data?.message ||
-        "Submit failed"
+        "Submit failed")
       );
     } finally {
       setLoading(false);
@@ -500,7 +536,14 @@ return (
   <div className="voucher-wrapper">
 
     <div className="voucher-top">
-      <h2>Purchase Voucher</h2>
+      <h2>
+        {editing ? `✏ Edit Purchase #${editIncomingId}` : "Purchase Voucher"}
+        {editing && (
+          <button type="button" onClick={() => onDone && onDone(false)} style={{ marginLeft: 12, fontSize: 14 }}>
+            ← Back without saving
+          </button>
+        )}
+      </h2>
 
       <div className="location-group">
         <label>Location</label>
@@ -508,7 +551,8 @@ return (
         <select
           value={location}
           onChange={e => setLocation(e.target.value)}
-          disabled={loading}
+          disabled={loading || editing}
+          title={editing ? "The office of a saved purchase can't be changed" : undefined}
         >
           {LOCATIONS.map(l => (
             <option key={l}>{l}</option>
@@ -516,6 +560,15 @@ return (
         </select>
       </div>
     </div>
+
+    {editing && !editLoaded && <div style={{ padding: 10 }}>Loading purchase…</div>}
+    {editing && editLoaded && (
+      <div style={{ margin: "10px 0", padding: "8px 12px", background: "#fff8e1", border: "1px solid #f0d58a", borderRadius: 8, fontSize: 13 }}>
+        Editing a saved purchase: remove lines (×) or add designs, then <b>Save changes</b>.
+        A design can't go below the pieces already on barcode labels (🏷), or below what is already sold.
+        The owners get a WhatsApp message with what changed.
+      </div>
+    )}
 
     <div className="voucher-entry">
 
@@ -716,6 +769,11 @@ return (
 
               <td className="qty-col">
                 {r.Quantity}
+                {Number(r.Labelled || 0) > 0 && (
+                  <div style={{ fontSize: 11, color: "#a15c00" }} title="Pieces already on barcode labels from this purchase">
+                    🏷 {r.Labelled} on labels
+                  </div>
+                )}
               </td>
 
               <td>
@@ -744,8 +802,9 @@ return (
       <button
         className="submit-btn"
         onClick={onSubmit}
+        disabled={editing && !editLoaded}
       >
-        Submit Incoming
+        {editing ? "Save changes" : "Submit Incoming"}
       </button>
     </div>
 
@@ -754,7 +813,7 @@ return (
 
         <div className="confirm-box">
 
-          <h3>Confirm Posting</h3>
+          <h3>{editing ? `Save changes to Purchase #${editIncomingId}?` : "Confirm Posting"}</h3>
 
           <div>
             <strong>Location:</strong> {location}

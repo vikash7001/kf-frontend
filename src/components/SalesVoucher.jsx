@@ -4,7 +4,9 @@ import BarcodeSuggest from "./BarcodeSuggest";
 
 const LOCATIONS = ["Jaipur", "Kolkata", "Ahmedabad"];
 
-export default function SalesVoucher() {
+// editSalesId: open a saved bill for editing (from View Sales); onDone(saved) goes back
+export default function SalesVoucher({ editSalesId = null, onDone = null }) {
+  const editing = !!editSalesId;
 
   const user = JSON.parse(localStorage.getItem("kf_user"));
 
@@ -44,6 +46,36 @@ const [availableSizeStock, setAvailableSizeStock] =
   const [scanning, setScanning] = useState(false);
   const scanRef = useRef(null);
   const hasBarcodes = rows.some(r => (r.Barcodes || []).length > 0);
+
+  // ---------------- EDITING A SAVED BILL ----------------
+  const [editLoaded, setEditLoaded] = useState(!editing);
+  const [editBlocked, setEditBlocked] = useState("");
+  const [billSizes, setBillSizes] = useState([]);   // this bill's own pieces per design+size
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+
+  useEffect(() => {
+    if (!editSalesId) return;
+    let stale = false;
+    api.get(`/sales/${editSalesId}/edit`)
+      .then(r => {
+        if (stale) return;
+        const h = r.data.header || {};
+        setLocation(h.Location || LOCATIONS[0]);
+        setCustomer(h.Customer || "");
+        setVoucherNo(h.VoucherNo || "");
+        setRows(r.data.rows || []);
+        setBillSizes(r.data.billSizes || []);
+        setEditBlocked(r.data.blocked || "");
+        setEditLoaded(true);
+      })
+      .catch(e => {
+        if (stale) return;
+        alert(e?.response?.data?.error || "Could not open this bill");
+        onDoneRef.current && onDoneRef.current(false);
+      });
+    return () => { stale = true; };
+  }, [editSalesId]);
 
   // ---------------- LOAD DATA ----------------
 
@@ -163,6 +195,13 @@ console.log(p.data[0]);
 
           });
 
+          // editing: this bill's own pieces are available again
+          billSizes
+            .filter(b => Number(b.productid) === Number(p.productid))
+            .forEach(b => {
+              stockMap[b.size_code] = (stockMap[b.size_code] || 0) + Number(b.qty || 0);
+            });
+
           setAvailableSizeStock(
             stockMap
           );
@@ -232,7 +271,8 @@ console.log(p.data[0]);
 
     try {
       setScanning(true);
-      const res = await api.get(`/barcode/scan/${encodeURIComponent(v)}`, { location });
+      const res = await api.get(`/barcode/scan/${encodeURIComponent(v)}`,
+        editing ? { location, editSale: editSalesId } : { location });
       const b = res.data;
       const bundle = { barcode: b.barcode, sizes: b.sizes };
 
@@ -450,6 +490,15 @@ console.log(p.data[0]);
       setShowConfirm(false);
       setLoading(true);
 
+      if (editing) {
+        const res = await api.put(`/sales/${editSalesId}`, payload);
+        if (res.data?.success) {
+          alert(`Bill #${editSalesId} updated`);
+          onDone && onDone(true);
+        }
+        return;
+      }
+
       const res = await postSales(payload);
 
       if (res.data?.success) {
@@ -460,7 +509,7 @@ console.log(p.data[0]);
         setVoucherNo("");
       }
     } catch (err) {
-      alert("Sales failed: " + (err?.response?.data?.error || "please try again"));
+      alert((editing ? "Edit not saved: " : "Sales failed: ") + (err?.response?.data?.error || "please try again"));
     } finally {
       setLoading(false);
     }
@@ -479,14 +528,21 @@ const seriesTotals = rows.reduce((acc, r) => {
     <div className="voucher-wrapper">
 
       <div className="voucher-top">
-        <h2>Sales Voucher</h2>
+        <h2>
+          {editing ? `✏ Edit Sale #${editSalesId}` : "Sales Voucher"}
+          {editing && (
+            <button type="button" onClick={() => onDone && onDone(false)} style={{ marginLeft: 12, fontSize: 14 }}>
+              ← Back without saving
+            </button>
+          )}
+        </h2>
 
         <div className="location-group">
           <select
             value={location}
             onChange={e => setLocation(e.target.value)}
-            disabled={loading || hasBarcodes}
-            title={hasBarcodes ? "Scanned bundles belong to this location – remove them to change it" : undefined}
+            disabled={loading || hasBarcodes || editing}
+            title={editing ? "The office of a saved bill can't be changed" : hasBarcodes ? "Scanned bundles belong to this location – remove them to change it" : undefined}
           >
             {LOCATIONS.map(l => <option key={l}>{l}</option>)}
           </select>
@@ -513,6 +569,19 @@ const seriesTotals = rows.reduce((acc, r) => {
           />
         </div>
       </div>
+
+      {editing && !editLoaded && <div style={{ padding: 10 }}>Loading bill…</div>}
+      {editing && editBlocked && (
+        <div style={{ margin: "10px 0", padding: "10px 12px", background: "#fdecea", border: "1px solid #f5b5b0", borderRadius: 8, color: "#c62828", fontWeight: 600 }}>
+          ⚠ {editBlocked}
+        </div>
+      )}
+      {editing && editLoaded && !editBlocked && (
+        <div style={{ margin: "10px 0", padding: "8px 12px", background: "#fff8e1", border: "1px solid #f0d58a", borderRadius: 8, fontSize: 13 }}>
+          Editing a saved bill: change sizes, remove lines (✕) or add designs, then <b>Save changes</b>.
+          Removed labels go back to stock with the same label. The owners get a WhatsApp message with what changed.
+        </div>
+      )}
 
       {/* SCAN BARCODE */}
       <div style={{
@@ -781,8 +850,8 @@ const seriesTotals = rows.reduce((acc, r) => {
 
       <div className="voucher-footer">
         <div>Total Pieces: <strong>{totalQty}</strong></div>
-        <button className="submit-btn" onClick={onSubmit}>
-          Submit Sales
+        <button className="submit-btn" onClick={onSubmit} disabled={editing && (!editLoaded || !!editBlocked)}>
+          {editing ? "Save changes" : "Submit Sales"}
         </button>
       </div>
 
@@ -790,7 +859,7 @@ const seriesTotals = rows.reduce((acc, r) => {
       {showConfirm && (
         <div className="confirm-overlay">
           <div className="confirm-box">
-  <h3>Confirm Sales Posting</h3>
+  <h3>{editing ? `Save changes to Bill #${editSalesId}?` : "Confirm Sales Posting"}</h3>
 
   <div><strong>Location:</strong> {location}</div>
 

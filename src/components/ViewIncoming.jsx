@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
+import PurchaseVoucher from "./PurchaseVoucher";
 
 export default function ViewIncoming({ onExit }) {
   const [rows, setRows] = useState([]);
@@ -7,6 +8,8 @@ export default function ViewIncoming({ onExit }) {
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState(null);
   const [details, setDetails] = useState({});
+  const [editId, setEditId] = useState(null);   // purchase open in the voucher for editing
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     (async () => {
@@ -20,7 +23,7 @@ export default function ViewIncoming({ onExit }) {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [reload]);
 
   const toggleRow = async (id) => {
     if (openId === id) {
@@ -45,6 +48,22 @@ export default function ViewIncoming({ onExit }) {
     }
   };
 
+  // a purchase opened for editing: the purchase voucher with that entry in it
+  if (editId) {
+    return (
+      <PurchaseVoucher
+        editIncomingId={editId}
+        onDone={saved => {
+          setEditId(null);
+          if (saved) {
+            setDetails(prev => { const n = { ...prev }; delete n[editId]; return n; });
+            setReload(x => x + 1);
+          }
+        }}
+      />
+    );
+  }
+
   return (
     <div style={{ padding: 18 }}>
       <h2>View Purchase (Incoming)</h2>
@@ -64,12 +83,13 @@ export default function ViewIncoming({ onExit }) {
               <th>Date</th>
               <th>Location</th>
               <th>Total Qty</th>
+              <th>Edit</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan="4" align="center">
+                <td colSpan="5" align="center">
                   No records found
                 </td>
               </tr>
@@ -85,11 +105,22 @@ export default function ViewIncoming({ onExit }) {
                   <td>{new Date(r.Date).toLocaleString()}</td>
                   <td>{r.Location}</td>
                   <td align="right">{r.TotalQty}</td>
+                  <td align="center">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditId(r.ID);
+                      }}
+                    >
+                      ✏ Edit
+                    </button>
+                  </td>
                  </tr>
 
                 {openId === r.ID && (
                   <tr>
-                    <td colSpan="4">
+                    <td colSpan="5">
                       {!details[r.ID] ? (
                         <div>Loading details...</div>
                       ) : (

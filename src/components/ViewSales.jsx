@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../services/api";
+import SalesVoucher from "./SalesVoucher";
 
 export default function ViewSales({ onExit }) {
   const [rows, setRows] = useState([]);
@@ -8,6 +9,8 @@ export default function ViewSales({ onExit }) {
 
   const [openId, setOpenId] = useState(null);
   const [details, setDetails] = useState({});
+  const [editId, setEditId] = useState(null);   // bill open in the voucher for editing
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     (async () => {
@@ -21,7 +24,7 @@ export default function ViewSales({ onExit }) {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [reload]);
 
   const loadDetails = async (id) => {
     if (details[id]) return details[id];
@@ -390,6 +393,22 @@ export default function ViewSales({ onExit }) {
     }
   };
 
+  // a bill opened for editing: the sales voucher with that bill in it
+  if (editId) {
+    return (
+      <SalesVoucher
+        editSalesId={editId}
+        onDone={saved => {
+          setEditId(null);
+          if (saved) {
+            setDetails(prev => { const n = { ...prev }; delete n[editId]; return n; });
+            setReload(x => x + 1);
+          }
+        }}
+      />
+    );
+  }
+
   return (
     <div style={{ padding: 18 }}>
       <h2>View Sales</h2>
@@ -408,14 +427,16 @@ export default function ViewSales({ onExit }) {
               <th>ID</th>
               <th>Date</th>
               <th>Customer</th>
+              <th>Location</th>
               <th>Total Qty</th>
               <th>Print</th>
+              <th>Edit</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan="5" align="center">
+                <td colSpan="7" align="center">
                   No records found
                 </td>
               </tr>
@@ -430,6 +451,7 @@ export default function ViewSales({ onExit }) {
                   <td>{r.ID}</td>
                   <td>{new Date(r.Date).toLocaleDateString()}</td>
                   <td>{r.Customer}</td>
+                  <td>{r.Location}</td>
                   <td align="right">{r.TotalQty}</td>
                   <td align="center">
                     <button
@@ -442,11 +464,22 @@ export default function ViewSales({ onExit }) {
                       Print
                     </button>
                   </td>
+                  <td align="center">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditId(r.ID);
+                      }}
+                    >
+                      ✏ Edit
+                    </button>
+                  </td>
                 </tr>
 
                 {openId === r.ID && (
                   <tr>
-                    <td colSpan="5">
+                    <td colSpan="7">
                       {!details[r.ID] ? (
                         <div>Loading details...</div>
                       ) : (
