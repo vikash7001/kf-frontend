@@ -8,6 +8,7 @@ import { api } from "../services/api";
 //  • click a category name → customers for that category, all months shown
 //  • click a month heading → customers for that month, all categories
 //  Customers are listed most pieces first. No amounts.
+//  by="series" → the same report with series as rows (Series × Month)
 // ==========================================================
 
 const OFFICES = ["Jaipur", "Kolkata", "Ahmedabad"];
@@ -28,7 +29,9 @@ const monthsBack = (m, k) => {
 
 const cellBtn = { border: 0, background: "transparent", cursor: "pointer", padding: "6px 8px", width: "100%", textAlign: "right", font: "inherit" };
 
-export default function OwnerReport() {
+export default function OwnerReport({ by = "category" }) {
+  const isSeries = by === "series";
+  const word = isSeries ? "series" : "category";
   const [to, setTo] = useState(thisMonth());
   const [from, setFrom] = useState(monthsBack(thisMonth(), 11));
   const [loc, setLoc] = useState("");
@@ -38,7 +41,7 @@ export default function OwnerReport() {
   const [custs, setCusts] = useState(null);
   const [shown, setShown] = useState(15);
 
-  const params = useMemo(() => ({ from, to, ...(loc ? { location: loc } : {}) }), [from, to, loc]);
+  const params = useMemo(() => ({ from, to, ...(loc ? { location: loc } : {}), ...(isSeries ? { by: "series" } : {}) }), [from, to, loc, isSeries]);
 
   useEffect(() => {
     let stale = false;
@@ -87,13 +90,13 @@ export default function OwnerReport() {
   };
 
   const panel = (
-    <CustomerPanel sel={open} custs={custs} shown={shown} onMore={() => setShown(shown + 15)} onClose={() => setOpen(null)} />
+    <CustomerPanel allLabel={isSeries ? "All series" : "All categories"} sel={open} custs={custs} shown={shown} onMore={() => setShown(shown + 15)} onClose={() => setOpen(null)} />
   );
   const cols = (data?.months.length || 0) + 2;
 
   return (
     <div style={{ padding: 16 }}>
-      <h3 style={{ marginTop: 0 }}>Category × Month (pieces sold)</h3>
+      <h3 style={{ marginTop: 0 }}>{isSeries ? "Series × Month" : "Category × Month"} (pieces sold)</h3>
 
       <div style={{ display: "flex", gap: 14, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
         <label>
@@ -116,7 +119,7 @@ export default function OwnerReport() {
           <button type="button" onClick={() => { const y = new Date().getFullYear(); setFrom(`${y}-01`); setTo(`${y}-12`); }}>This year</button>
           <button type="button" onClick={() => { const y = new Date().getFullYear() - 1; setFrom(`${y}-01`); setTo(`${y}-12`); }}>Last year</button>
         </span>
-        <span style={{ color: "#777", fontSize: 12 }}>Pieces after returns · click any number, category or month to see customers</span>
+        <span style={{ color: "#777", fontSize: 12 }}>Pieces after returns · click any number, {word} or month to see customers</span>
       </div>
 
       {err && <div style={{ color: "#c62828", fontWeight: 600 }}>⚠ {err}</div>}
@@ -128,7 +131,7 @@ export default function OwnerReport() {
           <table style={{ borderCollapse: "collapse", background: "#fff", fontSize: 14, minWidth: "100%" }}>
             <thead>
               <tr style={{ background: "#f3f6fb" }}>
-                <th style={th}>Category</th>
+                <th style={th}>{isSeries ? "Series" : "Category"}</th>
                 {data.months.map(m => (
                   <th key={m} style={{ ...th, padding: 0 }}>
                     <button type="button" style={{ ...cellBtn, fontWeight: 700, textAlign: "center", background: open?.key === `*|${m}` ? "#dbe5ff" : "transparent" }}
@@ -149,7 +152,7 @@ export default function OwnerReport() {
                   <tr style={{ borderTop: "1px solid #e3e8f2" }}>
                     <td style={{ ...td, padding: 0 }}>
                       <button type="button" style={{ ...cellBtn, textAlign: "left", fontWeight: 700, background: open?.key === `${c.category}|*` ? "#dbe5ff" : "transparent" }}
-                        onClick={() => expand({ category: c.category })} title="Customers for this category">
+                        onClick={() => expand({ category: c.category })} title={`Customers for this ${word}`}>
                         {open?.category === c.category ? "▾ " : "▸ "}{c.category}
                       </button>
                     </td>
@@ -192,9 +195,9 @@ export default function OwnerReport() {
 const th = { padding: "6px 8px", textAlign: "center", whiteSpace: "nowrap", borderBottom: "1px solid #d6deeb" };
 const td = { padding: "6px 8px", whiteSpace: "nowrap" };
 
-function CustomerPanel({ sel, custs, shown, onMore, onClose }) {
+function CustomerPanel({ allLabel, sel, custs, shown, onMore, onClose }) {
   if (!sel) return null;
-  const title = [sel.category || "All categories", sel.month ? monthLabel(sel.month) : "all months shown"].join(" · ");
+  const title = [sel.category || allLabel, sel.month ? monthLabel(sel.month) : "all months shown"].join(" · ");
   const list = Array.isArray(custs) ? custs : [];
   const total = list.reduce((a, c) => a + c.pcs, 0);
   return (

@@ -95,7 +95,7 @@ export default function AdminDashboard({ user }) {
     viewIncoming: <ViewIncoming />,
     viewSales: <ViewSales />,
     customerReport: <CustomerReport />,
-    ...(isOwner ? { ownerReport: <OwnerReport /> } : {}),
+    ...(isOwner ? { ownerReport: <OwnerReport />, ownerSeriesReport: <OwnerReport key="series" by="series" /> } : {}),
     viewTransfers: <ViewTransfers />,
     itemDetails: (
       <ItemDetails
@@ -164,7 +164,7 @@ export default function AdminDashboard({ user }) {
         { key: 'viewIncoming', label: 'View Purchase' },
         { key: 'viewSales', label: 'View Sales' },
         { key: 'customerReport', label: 'Customer' },
-        ...(isOwner ? [{ key: 'ownerReport', label: 'Category × Month' }] : []),
+        ...(isOwner ? [{ key: 'ownerReport', label: 'Category × Month' }, { key: 'ownerSeriesReport', label: 'Series × Month' }] : []),
         { key: 'viewTransfers', label: 'Stock Transfers' },
         { key: 'itemDetails', label: 'Item Details' },
       ]
