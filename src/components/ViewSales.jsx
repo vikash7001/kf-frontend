@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { api } from "../services/api";
+import axios from "axios";
+import { api, BASE } from "../services/api";
 import SalesVoucher from "./SalesVoucher";
 
 export default function ViewSales({ onExit }) {
@@ -10,6 +11,32 @@ export default function ViewSales({ onExit }) {
   const [openId, setOpenId] = useState(null);
   const [details, setDetails] = useState({});
   const [editId, setEditId] = useState(null);   // bill open in the voucher for editing
+  const [pdfFor, setPdfFor] = useState(null);   // bill whose design PDF is being made
+  const [pdfBusy, setPdfBusy] = useState(false);
+
+  // PDF of the designs in a bill (photos, fabric, rate from the chosen rate list)
+  const makePdf = async (bill, rate) => {
+    setPdfBusy(true);
+    try {
+      const r = await axios.get(`${BASE}/sales/${bill.ID}/pdf`, { params: { rate }, responseType: "blob", timeout: 180000 });
+      const url = URL.createObjectURL(new Blob([r.data], { type: "application/pdf" }));
+      const safe = String(bill.Customer || "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Sale-${bill.ID}${safe ? "-" + safe : ""}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setPdfFor(null);
+    } catch (e) {
+      let msg = "Could not make the PDF";
+      try { msg = JSON.parse(await e.response.data.text()).error || msg; } catch { /* keep */ }
+      alert(msg);
+    } finally {
+      setPdfBusy(false);
+    }
+  };
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -430,13 +457,14 @@ export default function ViewSales({ onExit }) {
               <th>Location</th>
               <th>Total Qty</th>
               <th>Print</th>
+              <th>PDF</th>
               <th>Edit</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan="7" align="center">
+                <td colSpan="8" align="center">
                   No records found
                 </td>
               </tr>
@@ -469,6 +497,17 @@ export default function ViewSales({ onExit }) {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        setPdfFor(r);
+                      }}
+                    >
+                      📄 PDF
+                    </button>
+                  </td>
+                  <td align="center">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setEditId(r.ID);
                       }}
                     >
@@ -479,7 +518,7 @@ export default function ViewSales({ onExit }) {
 
                 {openId === r.ID && (
                   <tr>
-                    <td colSpan="7">
+                    <td colSpan="8">
                       {!details[r.ID] ? (
                         <div>Loading details...</div>
                       ) : (
@@ -515,6 +554,33 @@ export default function ViewSales({ onExit }) {
             ))}
           </tbody>
         </table>
+      )}
+
+      {pdfFor && (
+        <div
+          onClick={() => !pdfBusy && setPdfFor(null)}
+          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}
+        >
+          <div onClick={e => e.stopPropagation()} style={{ background: "#fff", borderRadius: 10, padding: 20, minWidth: 300, boxShadow: "0 8px 30px rgba(0,0,0,0.2)" }}>
+            <h3 style={{ marginTop: 0 }}>📄 PDF of Sale #{pdfFor.ID}</h3>
+            <div style={{ color: "#555", marginBottom: 12 }}>{pdfFor.Customer} · {pdfFor.TotalQty} pcs</div>
+            {pdfBusy ? (
+              <div style={{ padding: "10px 0" }}>Making the PDF… (photos take a few seconds)</div>
+            ) : (
+              <>
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>Which rate list?</div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {[["WSP", "WSP"], ["RSP", "RSP"], ["KF", "KF"], ["VITRINO", "Vitrino"], ["NONE", "No rate"]].map(([k, label]) => (
+                    <button key={k} type="button" onClick={() => makePdf(pdfFor, k)} style={{ padding: "8px 14px" }}>{label}</button>
+                  ))}
+                </div>
+                <div style={{ marginTop: 14, textAlign: "right" }}>
+                  <button type="button" onClick={() => setPdfFor(null)}>Cancel</button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
