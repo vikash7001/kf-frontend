@@ -39,6 +39,59 @@ export default function ViewSales({ onExit }) {
   };
   const [reload, setReload] = useState(0);
 
+  // ---------------- EXPORT TO TALLY ----------------
+  const [picked, setPicked] = useState({});        // salesid → true
+  const [tallyDone, setTallyDone] = useState({});  // salesid → true (already exported)
+  const [tally, setTally] = useState(null);        // { bills, rate, discount, busy, error }
+  const pickedIds = Object.keys(picked).filter(k => picked[k]).map(Number);
+
+  useEffect(() => {
+    api.get("/tally/status")
+      .then(r => setTallyDone(Object.fromEntries((r.data?.exported || []).map(id => [id, true]))))
+      .catch(() => {});
+  }, [reload]);
+
+  const openTally = async () => {
+    if (!pickedIds.length) { alert("Tick the bills to export first"); return; }
+    setTally({ bills: null, rate: "RSP", discount: "", busy: false, error: "" });
+    try {
+      const r = await api.post("/tally/sales-prep", { ids: pickedIds });
+      setTally(t => t && { ...t, bills: r.data || [] });
+    } catch (e) {
+      setTally(t => t && { ...t, bills: [], error: e?.response?.data?.error || "Could not load the bills" });
+    }
+  };
+
+  const setBillTax = (id, tax) =>
+    setTally(t => ({ ...t, bills: t.bills.map(b => (b.salesid === id ? { ...b, tax } : b)) }));
+
+  const doTallyExport = async () => {
+    const t = tally;
+    setTally({ ...t, busy: true, error: "" });
+    try {
+      const r = await axios.post(`${BASE}/tally/sales-export`, {
+        ids: t.bills.map(b => b.salesid),
+        rate: t.rate,
+        discount: Number(t.discount) || 0,
+        tax: Object.fromEntries(t.bills.map(b => [b.salesid, b.tax]))
+      }, { responseType: "blob", timeout: 120000 });
+      const name = (/filename="([^"]+)"/.exec(r.headers["content-disposition"] || "") || [])[1] || "Tally-Sales.xml";
+      const url = URL.createObjectURL(new Blob([r.data], { type: "application/xml" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      alert(`${r.headers["x-bills"] || t.bills.length} bill(s) exported · total Rs ${r.headers["x-total"] || ""}\n\nIn Tally: Import → Transactions → choose this file.`);
+      setTally(null);
+      setPicked({});
+      setReload(x => x + 1);
+    } catch (e) {
+      let msg = "Export failed";
+      try { msg = JSON.parse(await e.response.data.text()).error || msg; } catch { /* keep */ }
+      setTally(x => x && { ...x, busy: false, error: msg });
+    }
+  };
+
   useEffect(() => {
     (async () => {
       try {
@@ -440,9 +493,15 @@ export default function ViewSales({ onExit }) {
     <div style={{ padding: 18 }}>
       <h2>View Sales</h2>
 
-      <button onClick={onExit} style={{ marginBottom: 12 }}>
-        Back
-      </button>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 12 }}>
+        <button onClick={onExit}>Back</button>
+        <button type="button" onClick={openTally} disabled={!pickedIds.length}
+          style={{ background: pickedIds.length ? "#3157d5" : undefined, color: pickedIds.length ? "#fff" : undefined, border: 0, borderRadius: 4, padding: "6px 14px", fontWeight: 600 }}>
+          ⇪ Export to Tally{pickedIds.length ? ` (${pickedIds.length})` : ""}
+        </button>
+        {pickedIds.length > 0 && <button type="button" onClick={() => setPicked({})}>Untick all</button>}
+        <span style={{ color: "#777", fontSize: 12 }}>Tick bills ☐, then Export to Tally. ✓T = already exported.</span>
+      </div>
 
       {loading && <div>Loading...</div>}
       {error && <div style={{ color: "red" }}>{error}</div>}
@@ -451,6 +510,7 @@ export default function ViewSales({ onExit }) {
         <table border="1" width="100%">
           <thead>
             <tr>
+              <th title="Tick to export to Tally">☐</th>
               <th>ID</th>
               <th>Date</th>
               <th>Customer</th>
@@ -464,7 +524,7 @@ export default function ViewSales({ onExit }) {
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan="8" align="center">
+                <td colSpan="9" align="center">
                   No records found
                 </td>
               </tr>
@@ -476,7 +536,14 @@ export default function ViewSales({ onExit }) {
                   style={{ cursor: "pointer", background: "#fafafa" }}
                   onClick={() => toggleRow(r.ID)}
                 >
-                  <td>{r.ID}</td>
+                  <td align="center" onClick={e => e.stopPropagation()}>
+                    <input type="checkbox" checked={!!picked[r.ID]}
+                      onChange={e => setPicked(p => ({ ...p, [r.ID]: e.target.checked }))} />
+                  </td>
+                  <td>
+                    {r.ID}
+                    {tallyDone[r.ID] && <span title="Already exported to Tally" style={{ marginLeft: 6, fontSize: 11, color: "#2e7d32", fontWeight: 700 }}>✓T</span>}
+                  </td>
                   <td>{new Date(r.Date).toLocaleDateString()}</td>
                   <td>{r.Customer}</td>
                   <td>{r.Location}</td>
@@ -518,7 +585,7 @@ export default function ViewSales({ onExit }) {
 
                 {openId === r.ID && (
                   <tr>
-                    <td colSpan="8">
+                    <td colSpan="9">
                       {!details[r.ID] ? (
                         <div>Loading details...</div>
                       ) : (
@@ -554,6 +621,83 @@ export default function ViewSales({ onExit }) {
             ))}
           </tbody>
         </table>
+      )}
+
+      {tally && (
+        <div onClick={() => !tally.busy && setTally(null)}
+          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
+          <div onClick={e => e.stopPropagation()}
+            style={{ background: "#fff", borderRadius: 10, padding: 20, width: 620, maxWidth: "95vw", maxHeight: "88vh", overflow: "auto", boxShadow: "0 8px 30px rgba(0,0,0,0.2)" }}>
+            <h3 style={{ marginTop: 0 }}>⇪ Export {pickedIds.length} bill(s) to Tally</h3>
+
+            <div style={{ display: "flex", gap: 18, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Rate list</div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {["RSP", "WSP", "KF"].map(k => (
+                    <button key={k} type="button" onClick={() => setTally({ ...tally, rate: k })}
+                      style={{ padding: "6px 14px", borderRadius: 4, border: "1px solid #3157d5", background: tally.rate === k ? "#3157d5" : "#fff", color: tally.rate === k ? "#fff" : "#3157d5", fontWeight: 600 }}>
+                      {k}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Discount %</div>
+                <input type="number" min="0" max="90" value={tally.discount} placeholder="0"
+                  onChange={e => setTally({ ...tally, discount: e.target.value })} style={{ width: 80, padding: "5px 6px" }} />
+              </label>
+            </div>
+
+            {tally.bills === null && <div>Loading bills…</div>}
+            {tally.bills && tally.bills.length > 0 && (
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead>
+                  <tr style={{ background: "#f3f6fb" }}>
+                    <th style={{ textAlign: "left", padding: 6 }}>Bill</th>
+                    <th style={{ textAlign: "left", padding: 6 }}>Customer</th>
+                    <th style={{ textAlign: "right", padding: 6 }}>Pcs</th>
+                    <th style={{ padding: 6 }}>GST</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tally.bills.map(b => (
+                    <tr key={b.salesid} style={{ borderTop: "1px solid #eee" }}>
+                      <td style={{ padding: 6 }}>
+                        #{b.salesid} · {b.locationname}
+                        {b.tally_exported_at && <div style={{ color: "#c25e00", fontSize: 11, fontWeight: 600 }}>⚠ already exported once</div>}
+                      </td>
+                      <td style={{ padding: 6 }}>{b.customer}</td>
+                      <td style={{ padding: 6, textAlign: "right" }}>{b.pcs}</td>
+                      <td style={{ padding: 6, whiteSpace: "nowrap" }}>
+                        <label style={{ marginRight: 10 }}>
+                          <input type="radio" checked={b.tax === "IGST"} onChange={() => setBillTax(b.salesid, "IGST")} /> IGST
+                        </label>
+                        <label>
+                          <input type="radio" checked={b.tax === "LOCAL"} onChange={() => setBillTax(b.salesid, "LOCAL")} /> CGST+SGST
+                        </label>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <div style={{ fontSize: 12, color: "#667", marginTop: 8 }}>
+              IGST = customer in another state than the firm you import into · CGST+SGST = same state.
+              The choice is remembered for each customer.
+            </div>
+
+            {tally.error && <div style={{ color: "#c62828", fontWeight: 600, marginTop: 10 }}>⚠ {tally.error}</div>}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+              <button type="button" onClick={() => setTally(null)} disabled={tally.busy}>Cancel</button>
+              <button type="button" onClick={doTallyExport} disabled={tally.busy || !tally.bills || !tally.bills.length}
+                style={{ background: "#3157d5", color: "#fff", border: 0, borderRadius: 4, padding: "7px 16px", fontWeight: 700 }}>
+                {tally.busy ? "Making file…" : "Download Tally file"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {pdfFor && (
