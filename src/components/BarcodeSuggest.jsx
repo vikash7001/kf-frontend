@@ -10,7 +10,7 @@ import { api } from "../services/api";
 //
 // props: value, onChange(text), onSubmit(code), location (only that office),
 //        all (include sold bundles), exclude (codes to hide), inputRef,
-//        placeholder, disabled, style
+//        placeholder, disabled, style, wrapStyle (style of the outer box)
 // ==========================================================
 
 const key = v => {
@@ -21,7 +21,7 @@ const key = v => {
 
 export default function BarcodeSuggest({
   value, onChange, onSubmit, location, all = false, exclude = [],
-  inputRef, placeholder, disabled, style
+  inputRef, placeholder, disabled, style, wrapStyle
 }) {
   const [list, setList] = useState([]);
   const [open, setOpen] = useState(false);
@@ -77,7 +77,7 @@ export default function BarcodeSuggest({
   const sizesText = sz => (sz || []).map(s => `${s.size_code}${Number(s.qty) > 1 ? "×" + s.qty : ""}`).join(" ");
 
   return (
-    <div style={{ position: "relative", display: "inline-block" }}>
+    <div style={{ position: "relative", display: "inline-block", ...wrapStyle }}>
       <input
         ref={ref}
         value={value}

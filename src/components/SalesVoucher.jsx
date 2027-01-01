@@ -515,374 +515,319 @@ console.log(p.data[0]);
     }
   };
 
+  // ---------------- CLEAR / KEYS ----------------
+  const clearAll = () => {
+    if (editing || loading) return;
+    if (rows.length && !window.confirm("Clear this voucher?")) return;
+    setRows([]);
+    setScanMsg(null);
+    setCustomer("");
+    setVoucherNo("");
+    setItem("");
+    setQty("");
+    setSelectedProduct(null);
+    setIsOnlineEnabled(false);
+    setEnabledSizes([]);
+    setSizeQty({});
+    setSizesTouched(false);
+    setTimeout(() => scanRef.current?.focus(), 0);
+  };
+
+  // F2 = save, Esc = clear (like the Ramdev screen)
+  const keyRef = useRef({});
+  keyRef.current = { onSubmit, clearAll, showConfirm, confirmSubmit };
+  useEffect(() => {
+    const h = e => {
+      const k = keyRef.current;
+      if (e.key === "F2") {
+        e.preventDefault();
+        if (k.showConfirm) k.confirmSubmit(); else k.onSubmit();
+      } else if (e.key === "Escape") {
+        if (k.showConfirm) { setShowConfirm(false); return; }
+        if (document.activeElement && document.activeElement.tagName === "INPUT" && document.activeElement.value) return;
+        k.clearAll();
+      }
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, []);
+
   // ---------------- UI ----------------
-const seriesTotals = rows.reduce((acc, r) => {
-  const series = r.SeriesName || "Unknown";
+  const seriesTotals = rows.reduce((acc, r) => {
+    const series = r.SeriesName || "Unknown";
+    acc[series] = (acc[series] || 0) + Number(r.Quantity || 0);
+    return acc;
+  }, {});
+  const seriesList = Object.entries(seriesTotals).sort((a, b) => b[1] - a[1]);
+  const designCount = new Set(rows.filter(r => Number(r.Quantity || 0) > 0).map(r => r.Item)).size;
+  const saveDisabled = loading || (editing && (!editLoaded || !!editBlocked));
 
-  acc[series] =
-    (acc[series] || 0) + Number(r.Quantity || 0);
-
-  return acc;
-}, {});
   return (
-    <div className="voucher-wrapper">
+    <div style={S.page}>
 
-      <div className="voucher-top">
-        <h2>
-          {editing ? `✏ Edit Sale #${editSalesId}` : "Sales Voucher"}
-          {editing && (
-            <button type="button" onClick={() => onDone && onDone(false)} style={{ marginLeft: 12, fontSize: 14 }}>
-              ← Back without saving
-            </button>
+      {/* ============ LEFT: scan + lines ============ */}
+      <div style={S.main}>
+
+        {editing && (
+          <div style={S.editBar}>
+            <b>✏ Edit Sale #{editSalesId}</b>
+            <button type="button" onClick={() => onDone && onDone(false)} style={S.linkBtn}>← Back without saving</button>
+          </div>
+        )}
+        {editing && !editLoaded && <div style={{ padding: 10 }}>Loading bill…</div>}
+        {editing && editBlocked && (
+          <div style={{ ...S.banner, background: "#fdecea", borderColor: "#f5b5b0", color: "#c62828", fontWeight: 600 }}>⚠ {editBlocked}</div>
+        )}
+        {editing && editLoaded && !editBlocked && (
+          <div style={{ ...S.banner, background: "#fff8e1", borderColor: "#f0d58a" }}>
+            Editing a saved bill: change sizes, remove lines (×) or add designs, then <b>Save changes</b>.
+            Removed labels go back to stock with the same label. The owners get a WhatsApp message with what changed.
+          </div>
+        )}
+
+        {/* scan */}
+        <div style={S.scanRow}>
+          <BarcodeSuggest
+            inputRef={scanRef}
+            value={scanCode}
+            onChange={setScanCode}
+            onSubmit={onScan}
+            location={location}
+            exclude={rows.flatMap(r => (r.Barcodes || []).map(b => b.barcode))}
+            placeholder="Scan barcode (or type code + Enter)"
+            disabled={loading || scanning}
+            style={S.scanInput}
+            wrapStyle={{ flex: 1, display: "block" }}
+          />
+          {scanMsg && (
+            <span style={{ ...S.chip, ...(scanMsg.ok ? S.chipOk : S.chipBad) }} title={scanMsg.text}>
+              {scanMsg.ok ? "" : "⚠ "}{scanMsg.text}
+            </span>
           )}
-        </h2>
+        </div>
 
-        <div className="location-group">
+        {/* type a design (goods without a label) */}
+        <div style={S.typeRow}>
+          <div ref={itemRef} style={{ position: "relative" }}>
+            <input
+              ref={itemInputRef}
+              value={item}
+              onChange={e => onItemChange(e.target.value)}
+              placeholder="Or type design no…"
+              disabled={loading}
+              style={{ ...S.input, width: 190 }}
+              onKeyDown={e => {
+                if (!showItemSug) return;
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setHighlightIndex(prev => (prev < itemSuggestions.length - 1 ? prev + 1 : prev));
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setHighlightIndex(prev => (prev > 0 ? prev - 1 : 0));
+                }
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (highlightIndex >= 0) selectProduct(itemSuggestions[highlightIndex]);
+                }
+              }}
+            />
+            {showItemSug && (
+              <div style={S.sugBox}>
+                {itemSuggestions.map((p, i) => (
+                  <div
+                    key={i}
+                    onClick={() => selectProduct(p)}
+                    style={{ ...S.sugItem, background: i === highlightIndex ? "#e8f0fe" : "#fff" }}
+                  >
+                    <b>{p.item}</b>
+                    {p.seriesname && <span style={{ marginLeft: 8, color: "#667" }}>· {p.seriesname}</span>}
+                    {p.isonline && <span style={{ marginLeft: 8, color: "#2e7d32", fontWeight: 700, fontSize: 11 }}>ONLINE</span>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {selectedProduct && (
+            <span style={S.seriesPill} title="Series · Category of the selected design">
+              {selectedProduct.seriesname || "No series"}
+              {selectedProduct.categoryname && <span style={{ fontWeight: 400, color: "#667" }}> · {selectedProduct.categoryname}</span>}
+            </span>
+          )}
+
+          <input
+            type="number"
+            value={qty}
+            onChange={e => setQty(e.target.value)}
+            placeholder="Qty"
+            disabled={loading}
+            style={{ ...S.input, width: 70 }}
+            onKeyDown={e => { if (e.key === "Enter") onAddRow(); }}
+          />
+
+          {isOnlineEnabled && enabledSizes.map(sz => (
+            <label key={sz} style={S.sizeBox} title={`Available: ${availableSizeStock[sz] || 0}`}>
+              <span style={S.sizeLbl}>{sz} <span style={{ color: "#99a" }}>({availableSizeStock[sz] || 0})</span></span>
+              <input
+                type="number"
+                value={sizeQty[sz] || ""}
+                onChange={e => {
+                  setSizesTouched(true);
+                  setSizeQty({ ...sizeQty, [sz]: Number(e.target.value) });
+                }}
+                style={{ ...S.input, width: 52, padding: "3px 5px" }}
+              />
+            </label>
+          ))}
+          {isOnlineEnabled && (
+            <span style={{ fontSize: 12, color: totalSizeQty === Number(qty || 0) ? "#2e7d32" : "#c25e00", fontWeight: 600 }}>
+              {totalSizeQty}/{qty || 0}{!sizesTouched && qty ? " auto" : ""}
+            </span>
+          )}
+
+          <button type="button" onClick={onAddRow} disabled={loading} style={S.addBtn}>Add</button>
+        </div>
+
+        {/* lines */}
+        <div style={{ flex: 1, overflow: "auto" }}>
+          <table style={S.table}>
+            <thead>
+              <tr>
+                <th style={{ ...S.th, width: 34, textAlign: "right" }}>#</th>
+                <th style={S.th}>Design</th>
+                <th style={S.th}>Series</th>
+                <th style={S.th}>Category</th>
+                <th style={S.th}>Sizes</th>
+                <th style={{ ...S.th, textAlign: "right" }}>Pcs</th>
+                <th style={{ ...S.th, width: 30 }}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 && (
+                <tr><td colSpan={7} style={{ padding: 30, textAlign: "center", color: "#99a" }}>Scan a barcode or type a design to start</td></tr>
+              )}
+              {rows.map((r, i) => {
+                const scanned = (r.Barcodes || []).length > 0;
+                return (
+                  <tr key={i} style={{ background: scanned ? "#e9f8ee" : i % 2 ? "#fafbfd" : "#fff" }}>
+                    <td style={{ ...S.td, textAlign: "right", color: "#889" }}>{i + 1}</td>
+                    <td style={S.td}>
+                      <b>{r.Item}</b>
+                      {scanned && (
+                        <div style={{ fontSize: 11, color: "#1a3d8f", marginTop: 2 }}>📦 {r.Barcodes.map(b => b.barcode).join(", ")}</div>
+                      )}
+                    </td>
+                    <td style={{ ...S.td, fontWeight: 600 }}>{r.SeriesName}</td>
+                    <td style={{ ...S.td, color: "#556" }}>{r.CategoryName}</td>
+                    <td style={S.td}>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                        {scanned
+                          ? r.SizeRows.map(s => (
+                            <label key={s.size_code} style={{ fontSize: 12, fontWeight: 600, whiteSpace: "nowrap" }}>
+                              {s.size_code}{" "}
+                              <input
+                                type="number"
+                                min="0"
+                                value={s.qty}
+                                onChange={e => setRowSize(i, s.size_code, e.target.value)}
+                                style={{ ...S.input, width: 42, padding: "2px 4px" }}
+                              />
+                            </label>
+                          ))
+                          : (r.SizeRows || []).map(s => (
+                            <span key={s.size_code} style={{ fontSize: 12, fontWeight: 600, whiteSpace: "nowrap" }}>
+                              {s.size_code}{s.qty}
+                            </span>
+                          ))}
+                      </div>
+                    </td>
+                    <td style={{ ...S.td, textAlign: "right", fontWeight: 800 }}>{r.Quantity}</td>
+                    <td style={{ ...S.td, textAlign: "center" }}>
+                      <button type="button" onClick={() => removeRow(i)} style={S.xBtn} title="Remove this line">×</button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* ============ RIGHT: customer + totals ============ */}
+      <div style={S.side}>
+        <div style={S.field}>
+          <div style={S.lbl}>Office</div>
           <select
             value={location}
             onChange={e => setLocation(e.target.value)}
             disabled={loading || hasBarcodes || editing}
             title={editing ? "The office of a saved bill can't be changed" : hasBarcodes ? "Scanned bundles belong to this location – remove them to change it" : undefined}
+            style={S.input}
           >
             {LOCATIONS.map(l => <option key={l}>{l}</option>)}
           </select>
+        </div>
 
+        <div style={S.field}>
+          <div style={S.lbl}>Customer name *</div>
           <input
             list="customerList"
-            placeholder="Customer"
+            placeholder="Type to search"
             value={customer}
             onChange={e => setCustomer(e.target.value)}
             disabled={loading}
+            style={S.input}
           />
-
           <datalist id="customerList">
-            {customers.map(c => (
-              <option key={c.CustomerID} value={c.CustomerName} />
-            ))}
+            {customers.map(c => <option key={c.CustomerID} value={c.CustomerName} />)}
           </datalist>
-
-          <input
-            placeholder="Voucher No"
-            value={voucherNo}
-            onChange={e => setVoucherNo(e.target.value)}
-            disabled={loading}
-          />
         </div>
-      </div>
 
-      {editing && !editLoaded && <div style={{ padding: 10 }}>Loading bill…</div>}
-      {editing && editBlocked && (
-        <div style={{ margin: "10px 0", padding: "10px 12px", background: "#fdecea", border: "1px solid #f5b5b0", borderRadius: 8, color: "#c62828", fontWeight: 600 }}>
-          ⚠ {editBlocked}
+        <div style={S.field}>
+          <div style={S.lbl}>Voucher no</div>
+          <input placeholder="Optional" value={voucherNo} onChange={e => setVoucherNo(e.target.value)} disabled={loading} style={S.input} />
         </div>
-      )}
-      {editing && editLoaded && !editBlocked && (
-        <div style={{ margin: "10px 0", padding: "8px 12px", background: "#fff8e1", border: "1px solid #f0d58a", borderRadius: 8, fontSize: 13 }}>
-          Editing a saved bill: change sizes, remove lines (✕) or add designs, then <b>Save changes</b>.
-          Removed labels go back to stock with the same label. The owners get a WhatsApp message with what changed.
+
+        <div style={S.totalBox}>
+          <div style={{ fontSize: 34, fontWeight: 800, lineHeight: 1.1 }}>{totalQty}</div>
+          <div style={{ color: "#667", fontSize: 12 }}>pieces · {designCount} design{designCount === 1 ? "" : "s"}</div>
         </div>
-      )}
 
-      {/* SCAN BARCODE */}
-      <div style={{
-        display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
-        margin: "10px 0", padding: "10px 12px", background: "#f3f7ff",
-        border: "1px solid #c9d8f5", borderRadius: 8
-      }}>
-        <b>📦 Scan barcode</b>
-        <BarcodeSuggest
-          inputRef={scanRef}
-          value={scanCode}
-          onChange={setScanCode}
-          onSubmit={onScan}
-          location={location}
-          exclude={rows.flatMap(r => (r.Barcodes || []).map(b => b.barcode))}
-          placeholder="Scan the bundle (or type 340…)"
-          disabled={loading || scanning}
-          style={{ width: 260, fontSize: 16, padding: "6px 8px" }}
-        />
-        {scanMsg && (
-          <span style={{ fontWeight: 600, color: scanMsg.ok ? "#2e7d32" : "#c62828" }}>
-            {scanMsg.ok ? "" : "⚠ "}{scanMsg.text}
-          </span>
-        )}
-      </div>
-
-      {/* ENTRY ROW */}
-      <div className="voucher-entry">
-
-        <div ref={itemRef} className="entry-item">
-          <input
-            ref={itemInputRef}
-            value={item}
-            onChange={e => onItemChange(e.target.value)}
-            placeholder="Search Item..."
-            disabled={loading}
-            onKeyDown={e => {
-              if (!showItemSug) return;
-
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setHighlightIndex(prev =>
-                  prev < itemSuggestions.length - 1 ? prev + 1 : prev
-                );
-              }
-
-              if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setHighlightIndex(prev =>
-                  prev > 0 ? prev - 1 : 0
-                );
-              }
-
-              if (e.key === "Enter") {
-                e.preventDefault();
-                if (highlightIndex >= 0) {
-                  selectProduct(itemSuggestions[highlightIndex]);
-                }
-              }
-            }}
-          />
-
-          {showItemSug && (
-            <div className="suggestion-box">
-              {itemSuggestions.map((p, i) => (
-                <div
-                  key={i}
-                  onClick={() => selectProduct(p)}
-                  className={`suggestion-item ${
-                    i === highlightIndex ? "active-suggestion" : ""
-                  }`}
-                >
-                  <>
-  {p.item}
-  {p.seriesname && (
-    <span style={{ marginLeft: 8, color: "#555" }}>
-      · {p.seriesname}
-    </span>
-  )}
-
-  {p.isonline && (
-    <span
-      style={{
-        marginLeft: 8,
-        color: "green",
-        fontWeight: "bold"
-      }}
-    >
-      ONLINE
-    </span>
-  )}
-</>
-                </div>
-              ))}
+        <div style={{ flex: 1, overflow: "auto" }}>
+          {seriesList.length > 0 && <div style={{ ...S.lbl, marginBottom: 4 }}>Series</div>}
+          {seriesList.map(([name, q]) => (
+            <div key={name} style={S.seriesRow}>
+              <span>{name}</span>
+              <b>{q}</b>
             </div>
-          )}
+          ))}
         </div>
 
-        {selectedProduct && (
-          <div
-            title="Series · Category of the selected design"
-            style={{
-              alignSelf: "center",
-              padding: "4px 10px",
-              borderRadius: 12,
-              background: "#e8f0fe",
-              color: "#1a3d8f",
-              fontWeight: 600,
-              whiteSpace: "nowrap"
-            }}
-          >
-            {selectedProduct.seriesname || "No series"}
-            {selectedProduct.categoryname && (
-              <span style={{ fontWeight: 400, color: "#555" }}>
-                {" "}· {selectedProduct.categoryname}
-              </span>
-            )}
-          </div>
+        <button type="button" onClick={onSubmit} disabled={saveDisabled} style={{ ...S.saveBtn, opacity: saveDisabled ? 0.5 : 1 }}>
+          {editing ? "Save changes (F2)" : "Save sale (F2)"}
+        </button>
+        {!editing && (
+          <button type="button" onClick={clearAll} disabled={loading} style={S.clearBtn}>Clear (Esc)</button>
         )}
-
-        <input
-          type="number"
-          value={qty}
-          onChange={e => setQty(e.target.value)}
-          placeholder="Qty"
-          disabled={loading}
-          onKeyDown={e => {
-            if (e.key === "Enter") onAddRow();
-          }}
-        />
-
-        <button onClick={onAddRow} disabled={loading}>
-          Add
-        </button>
-      </div>
-{/* SIZE INPUT */}
-
-{isOnlineEnabled && (
-  <div
-    style={{
-      marginTop: 12,
-      padding: 10,
-      border: "1px solid #ddd",
-      borderRadius: 6,
-      background: "#fafafa"
-    }}
-  >
-
-    <b>Size Qty</b>
-    <span style={{ marginLeft: 8, color: "#666", fontSize: 12 }}>
-      {sizesTouched ? "(edited by hand)" : "(auto-filled from quantity – change any size if needed)"}
-    </span>
-
-    <div
-      style={{
-        display: "flex",
-        gap: 10,
-        flexWrap: "wrap",
-        marginTop: 8
-      }}
-    >
-
-      {enabledSizes.map(sz => (
-        <div key={sz}>
-
-<div>
-  {sz}
-
-  <span
-    style={{
-      marginLeft: 6,
-      color: "#666",
-      fontSize: 12
-    }}
-  >
-    (
-    Available:
-    {" "}
-    {
-      availableSizeStock[sz] || 0
-    }
-    )
-  </span>
-</div>
-
-          <input
-            type="number"
-            value={sizeQty[sz] || ""}
-            onChange={e => {
-              setSizesTouched(true);
-              setSizeQty({
-                ...sizeQty,
-                [sz]: Number(e.target.value)
-              });
-            }}
-            style={{
-              width: 70
-            }}
-          />
-        </div>
-      ))}
-
-    </div>
-
-    <div style={{ marginTop: 10 }}>
-      <strong>
-        Total: {totalSizeQty} / {qty || 0}
-      </strong>
-    </div>
-
-  </div>
-)}
-      {/* TABLE */}
-      <div className="table-box">
-        <table className="modern-table">
-          <thead>
-            <tr>
-              <th>Item</th>
-              <th>Series</th>
-              <th>Category</th>
-              <th className="qty-col">Qty</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={i}>
-                <td>
-                  {r.Item}
-                  {(r.Barcodes || []).length > 0 && (
-                    <div style={{ fontSize: 12, color: "#1a3d8f", marginTop: 2 }}>
-                      📦 {r.Barcodes.map(b => b.barcode).join(", ")}
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
-                        {r.SizeRows.map(s => (
-                          <label key={s.size_code} style={{ color: "#333" }}>
-                            {s.size_code}{" "}
-                            <input
-                              type="number"
-                              min="0"
-                              value={s.qty}
-                              onChange={e => setRowSize(i, s.size_code, e.target.value)}
-                              style={{ width: 46 }}
-                            />
-                          </label>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </td>
-                <td>{r.SeriesName}</td>
-                <td>{r.CategoryName}</td>
-                <td className="qty-col">{r.Quantity}</td>
-                <td>
-                  <button
-                    className="remove-btn"
-                    onClick={() => removeRow(i)}
-                  >
-                    ×
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="voucher-footer">
-        <div>Total Pieces: <strong>{totalQty}</strong></div>
-        <button className="submit-btn" onClick={onSubmit} disabled={editing && (!editLoaded || !!editBlocked)}>
-          {editing ? "Save changes" : "Submit Sales"}
-        </button>
       </div>
 
       {/* CONFIRM MODAL */}
       {showConfirm && (
         <div className="confirm-overlay">
           <div className="confirm-box">
-  <h3>{editing ? `Save changes to Bill #${editSalesId}?` : "Confirm Sales Posting"}</h3>
-
-  <div><strong>Location:</strong> {location}</div>
-
-  <div><strong>Customer:</strong> {customer || "-"}</div>
-
-  {Object.entries(seriesTotals).map(([series, qty]) => (
-    <div key={series}>
-      <strong>{series}</strong> - {qty} pcs
-    </div>
-  ))}
-
-  <div><strong>Total Pieces:</strong> {totalQty}</div>
-
-  <div className="confirm-actions">
-    <button onClick={() => setShowConfirm(false)}>
-      Back
-    </button>
-
-    <button onClick={confirmSubmit}>
-      Confirm
-    </button>
-  </div>
-</div>
+            <h3>{editing ? `Save changes to Bill #${editSalesId}?` : "Confirm Sales Posting"}</h3>
+            <div><strong>Location:</strong> {location}</div>
+            <div><strong>Customer:</strong> {customer || "-"}</div>
+            {seriesList.map(([series, q]) => (
+              <div key={series}><strong>{series}</strong> - {q} pcs</div>
+            ))}
+            <div><strong>Total Pieces:</strong> {totalQty}</div>
+            <div className="confirm-actions">
+              <button onClick={() => setShowConfirm(false)}>Back</button>
+              <button onClick={confirmSubmit}>Confirm (F2)</button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -893,4 +838,37 @@ const seriesTotals = rows.reduce((acc, r) => {
       )}
     </div>
   );
-}
+}
+
+// ---------------- LOOK (same style as the Ramdev sales screen) ----------------
+const S = {
+  page: { display: "flex", gap: 0, height: "calc(100vh - 90px)", minHeight: 480, background: "#fff", border: "1px solid #e3e7ef", borderRadius: 6, overflow: "hidden", fontSize: 13 },
+  main: { flex: 1, display: "flex", flexDirection: "column", minWidth: 0, padding: 8 },
+  side: { width: 290, borderLeft: "1px solid #e3e7ef", background: "#fbfcfe", padding: 10, display: "flex", flexDirection: "column", gap: 8 },
+  editBar: { display: "flex", alignItems: "center", gap: 12, padding: "4px 2px 8px", fontSize: 15 },
+  linkBtn: { border: "1px solid #ccd", background: "#fff", borderRadius: 4, padding: "3px 10px", cursor: "pointer" },
+  banner: { margin: "0 0 8px", padding: "8px 12px", border: "1px solid", borderRadius: 6, fontSize: 12 },
+  scanRow: { display: "flex", gap: 8, alignItems: "center" },
+  scanInput: { flex: 1, width: "100%", fontSize: 14, padding: "8px 10px", border: "2px solid #3157d5", borderRadius: 5, outline: "none", boxSizing: "border-box" },
+  chip: { padding: "6px 10px", borderRadius: 5, fontSize: 12, fontWeight: 600, maxWidth: "45%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
+  chipOk: { background: "#e6f6ea", color: "#1e7a34", border: "1px solid #bfe5c8" },
+  chipBad: { background: "#fdecea", color: "#c62828", border: "1px solid #f5b5b0" },
+  typeRow: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", padding: "8px 0", borderBottom: "1px solid #eef0f5" },
+  input: { border: "1px solid #cfd5e2", borderRadius: 4, padding: "5px 7px", fontSize: 13, width: "100%", boxSizing: "border-box", background: "#fff" },
+  sugBox: { position: "absolute", top: "100%", left: 0, zIndex: 20, background: "#fff", border: "1px solid #cfd5e2", borderRadius: 4, boxShadow: "0 6px 18px rgba(0,0,0,.12)", minWidth: 260, maxHeight: 300, overflow: "auto" },
+  sugItem: { padding: "6px 10px", cursor: "pointer", borderBottom: "1px solid #f2f3f7" },
+  seriesPill: { padding: "3px 10px", borderRadius: 12, background: "#e8f0fe", color: "#1a3d8f", fontWeight: 600, whiteSpace: "nowrap", fontSize: 12 },
+  sizeBox: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 1 },
+  sizeLbl: { fontSize: 11, fontWeight: 600 },
+  addBtn: { background: "#3157d5", color: "#fff", border: 0, borderRadius: 4, padding: "6px 16px", fontWeight: 600, cursor: "pointer" },
+  table: { width: "100%", borderCollapse: "collapse" },
+  th: { textAlign: "left", fontSize: 11, fontWeight: 700, color: "#667", textTransform: "uppercase", padding: "7px 8px", borderBottom: "1px solid #e3e7ef", position: "sticky", top: 0, background: "#fff" },
+  td: { padding: "6px 8px", borderBottom: "1px solid #f0f2f6", verticalAlign: "middle" },
+  xBtn: { border: 0, background: "transparent", color: "#c62828", fontSize: 16, cursor: "pointer", lineHeight: 1 },
+  field: { display: "flex", flexDirection: "column", gap: 3 },
+  lbl: { fontSize: 11, fontWeight: 700, color: "#445" },
+  totalBox: { textAlign: "center", borderTop: "1px solid #e3e7ef", borderBottom: "1px solid #e3e7ef", padding: "10px 0", marginTop: 4 },
+  seriesRow: { display: "flex", justifyContent: "space-between", padding: "4px 2px", borderBottom: "1px dashed #e6e9f0", fontSize: 12 },
+  saveBtn: { background: "#3157d5", color: "#fff", border: 0, borderRadius: 5, padding: "10px 0", fontWeight: 700, cursor: "pointer", fontSize: 13 },
+  clearBtn: { background: "#fff", color: "#222", border: "1px solid #cfd5e2", borderRadius: 5, padding: "8px 0", fontWeight: 600, cursor: "pointer" },
+};
