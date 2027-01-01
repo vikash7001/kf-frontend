@@ -51,19 +51,38 @@ export default function ViewSales({ onExit }) {
       .catch(() => {});
   }, [reload]);
 
-  const openTally = async () => {
-    if (!pickedIds.length) { alert("Tick the bills to export first"); return; }
-    setTally({ bills: null, rate: "RSP", discount: "", busy: false, error: "" });
+  // Tally firm the file is for: party names are remembered per firm
+  const TALLY_FIRMS = ["RCPL", "KFJ", "KFA", "KT", "APF"];
+  const loadTallyBills = async (firm) => {
+    setTally(t => t && { ...t, firm, bills: null, parties: [], error: "" });
     try {
-      const r = await api.post("/tally/sales-prep", { ids: pickedIds });
-      setTally(t => t && { ...t, bills: r.data || [] });
+      const r = await api.post("/tally/sales-prep", { ids: pickedIds, firm });
+      setTally(t => t && t.firm === firm ? { ...t, bills: r.data?.bills || [], parties: r.data?.parties || [] } : t);
     } catch (e) {
       setTally(t => t && { ...t, bills: [], error: e?.response?.data?.error || "Could not load the bills" });
     }
   };
+  const openTally = () => {
+    if (!pickedIds.length) { alert("Tick the bills to export first"); return; }
+    let firm = "";
+    try { firm = localStorage.getItem("kf_tally_firm") || ""; } catch { /* not available */ }
+    setTally({ firm: TALLY_FIRMS.includes(firm) ? firm : "", bills: null, parties: [], rate: "RSP", discount: "", busy: false, error: "" });
+    if (TALLY_FIRMS.includes(firm)) loadTallyBills(firm);
+  };
+  const pickFirm = firm => {
+    try { localStorage.setItem("kf_tally_firm", firm); } catch { /* not available */ }
+    loadTallyBills(firm);
+  };
 
   const setBillTax = (id, tax) =>
     setTally(t => ({ ...t, bills: t.bills.map(b => (b.salesid === id ? { ...b, tax } : b)) }));
+  // Tally party name typed for a bill: also filled in for the other bills of the same customer that are still empty
+  const setBillParty = (id, party) =>
+    setTally(t => {
+      const cust = t.bills.find(b => b.salesid === id)?.customer;
+      return { ...t, bills: t.bills.map(b => (b.salesid === id || (b.customer === cust && !b.party) ? { ...b, party } : b)) };
+    });
+  const missingParty = tally?.bills ? tally.bills.filter(b => !String(b.party || "").trim()).length : 0;
 
   const doTallyExport = async () => {
     const t = tally;
@@ -71,9 +90,11 @@ export default function ViewSales({ onExit }) {
     try {
       const r = await axios.post(`${BASE}/tally/sales-export`, {
         ids: t.bills.map(b => b.salesid),
+        firm: t.firm,
         rate: t.rate,
         discount: Number(t.discount) || 0,
-        tax: Object.fromEntries(t.bills.map(b => [b.salesid, b.tax]))
+        tax: Object.fromEntries(t.bills.map(b => [b.salesid, b.tax])),
+        party: Object.fromEntries(t.bills.map(b => [b.salesid, String(b.party || "").trim()]))
       }, { responseType: "blob", timeout: 120000 });
       const name = (/filename="([^"]+)"/.exec(r.headers["content-disposition"] || "") || [])[1] || "Tally-Sales.xml";
       const url = URL.createObjectURL(new Blob([r.data], { type: "application/xml" }));
@@ -627,10 +648,21 @@ export default function ViewSales({ onExit }) {
         <div onClick={() => !tally.busy && setTally(null)}
           style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.35)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }}>
           <div onClick={e => e.stopPropagation()}
-            style={{ background: "#fff", borderRadius: 10, padding: 20, width: 620, maxWidth: "95vw", maxHeight: "88vh", overflow: "auto", boxShadow: "0 8px 30px rgba(0,0,0,0.2)" }}>
+            style={{ background: "#fff", borderRadius: 10, padding: 20, width: 860, maxWidth: "96vw", maxHeight: "88vh", overflow: "auto", boxShadow: "0 8px 30px rgba(0,0,0,0.2)" }}>
             <h3 style={{ marginTop: 0 }}>⇪ Export {pickedIds.length} bill(s) to Tally</h3>
 
             <div style={{ display: "flex", gap: 18, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Tally firm *</div>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {TALLY_FIRMS.map(f => (
+                    <button key={f} type="button" onClick={() => pickFirm(f)}
+                      style={{ padding: "6px 12px", borderRadius: 4, border: "1px solid #2e7d32", background: tally.firm === f ? "#2e7d32" : "#fff", color: tally.firm === f ? "#fff" : "#2e7d32", fontWeight: 600 }}>
+                      {f}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div>
                 <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Rate list</div>
                 <div style={{ display: "flex", gap: 6 }}>
@@ -649,13 +681,15 @@ export default function ViewSales({ onExit }) {
               </label>
             </div>
 
-            {tally.bills === null && <div>Loading bills…</div>}
+            {!tally.firm && <div style={{ color: "#c25e00", fontWeight: 600 }}>Choose the Tally firm first.</div>}
+            {tally.firm && tally.bills === null && <div>Loading bills…</div>}
             {tally.bills && tally.bills.length > 0 && (
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
                 <thead>
                   <tr style={{ background: "#f3f6fb" }}>
                     <th style={{ textAlign: "left", padding: 6 }}>Bill</th>
-                    <th style={{ textAlign: "left", padding: 6 }}>Customer</th>
+                    <th style={{ textAlign: "left", padding: 6 }}>ERP customer</th>
+                    <th style={{ textAlign: "left", padding: 6 }}>Party name in Tally *</th>
                     <th style={{ textAlign: "right", padding: 6 }}>Pcs</th>
                     <th style={{ padding: 6 }}>GST</th>
                   </tr>
@@ -668,6 +702,11 @@ export default function ViewSales({ onExit }) {
                         {b.tally_exported_at && <div style={{ color: "#c25e00", fontSize: 11, fontWeight: 600 }}>⚠ already exported once</div>}
                       </td>
                       <td style={{ padding: 6 }}>{b.customer}</td>
+                      <td style={{ padding: 6 }}>
+                        <input list="tallyParties" value={b.party || ""} placeholder={`Party name in ${tally.firm}`}
+                          onChange={e => setBillParty(b.salesid, e.target.value)}
+                          style={{ width: 210, padding: "4px 6px", border: `1px solid ${String(b.party || "").trim() ? "#cfd5e2" : "#e57373"}`, borderRadius: 4 }} />
+                      </td>
                       <td style={{ padding: 6, textAlign: "right" }}>{b.pcs}</td>
                       <td style={{ padding: 6, whiteSpace: "nowrap" }}>
                         <label style={{ marginRight: 10 }}>
@@ -682,17 +721,22 @@ export default function ViewSales({ onExit }) {
                 </tbody>
               </table>
             )}
+            <datalist id="tallyParties">
+              {(tally.parties || []).map(n => <option key={n} value={n} />)}
+            </datalist>
             <div style={{ fontSize: 12, color: "#667", marginTop: 8 }}>
-              IGST = customer in another state than the firm you import into · CGST+SGST = same state.
-              The choice is remembered for each customer.
+              Type the party name exactly as in {tally.firm || "Tally"}; next time it is filled in by itself, and names typed
+              before for this firm are offered. IGST = customer in another state than the firm · CGST+SGST = same state.
             </div>
 
             {tally.error && <div style={{ color: "#c62828", fontWeight: 600, marginTop: 10 }}>⚠ {tally.error}</div>}
 
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
               <button type="button" onClick={() => setTally(null)} disabled={tally.busy}>Cancel</button>
-              <button type="button" onClick={doTallyExport} disabled={tally.busy || !tally.bills || !tally.bills.length}
-                style={{ background: "#3157d5", color: "#fff", border: 0, borderRadius: 4, padding: "7px 16px", fontWeight: 700 }}>
+              {missingParty > 0 && <span style={{ color: "#c62828", fontSize: 12, alignSelf: "center" }}>Enter the Tally party for {missingParty} bill(s)</span>}
+              <button type="button" onClick={doTallyExport} disabled={tally.busy || !tally.firm || !tally.bills || !tally.bills.length || missingParty > 0}
+                style={{ background: "#3157d5", color: "#fff", border: 0, borderRadius: 4, padding: "7px 16px", fontWeight: 700,
+                  opacity: tally.busy || !tally.firm || !tally.bills || !tally.bills.length || missingParty > 0 ? 0.45 : 1 }}>
                 {tally.busy ? "Making file…" : "Download Tally file"}
               </button>
             </div>
