@@ -13,6 +13,7 @@ import ViewIncoming from './ViewIncoming';
 import ViewSales from './ViewSales';
 import CustomerReport from './CustomerReport';
 import OwnerReport from './OwnerReport';
+import TallyPurchase from './TallyPurchase';
 import ViewTransfers from './ViewTransfers';
 import RateList from './RateList';
 
@@ -97,6 +98,7 @@ export default function AdminDashboard({ user }) {
     customerReport: <CustomerReport />,
     ...(isOwner ? { ownerReport: <OwnerReport />, ownerSeriesReport: <OwnerReport key="series" by="series" /> } : {}),
     viewTransfers: <ViewTransfers />,
+    tallyPurchase: <TallyPurchase />,
     itemDetails: (
       <ItemDetails
         onExit={() => setScreen('stock')}
@@ -166,6 +168,7 @@ export default function AdminDashboard({ user }) {
         { key: 'customerReport', label: 'Customer' },
         ...(isOwner ? [{ key: 'ownerReport', label: 'Category × Month' }, { key: 'ownerSeriesReport', label: 'Series × Month' }] : []),
         { key: 'viewTransfers', label: 'Stock Transfers' },
+        { key: 'tallyPurchase', label: 'Tally: Sales → Purchase' },
         { key: 'itemDetails', label: 'Item Details' },
       ]
     },
